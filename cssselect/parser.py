@@ -665,7 +665,7 @@ def parse_simple_selector(
         peek = stream.peek()
         if peek.type in ("S", "EOF") or peek.is_delim(",", "+", ">", "~", ")"):
             break
-        if pseudo_element:
+        if pseudo_element and peek != ("DELIM", ":"):
             raise SelectorSyntaxError(
                 f"Got pseudo-element ::{pseudo_element} not at the end of a selector"
             )

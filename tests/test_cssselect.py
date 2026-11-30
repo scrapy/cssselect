@@ -306,6 +306,10 @@ class TestCssselect(unittest.TestCase):
         assert parse_one("::Selection") == ("Element[*]", "selection")
         assert parse_one("foo:after") == ("Element[foo]", "after")
         assert parse_one("foo::selection") == ("Element[foo]", "selection")
+        assert parse_one("foo::before:hover") == (
+            "Pseudo[Element[foo]:hover]",
+            "before",
+        )
         assert parse_one("lorem#ipsum ~ a#b.c[href]:empty::selection") == (
             (
                 "CombinedSelector[Hash[Element[lorem]#ipsum] ~ "
@@ -592,9 +596,7 @@ class TestCssselect(unittest.TestCase):
         assert get_error(":not( a /* c */ )") is None
 
         # Mis-placed pseudo-elements
-        assert get_error("a:before:empty") == (
-            "Got pseudo-element ::before not at the end of a selector"
-        )
+        assert get_error("a:before:empty") is None
         assert get_error("li:before a") == (
             "Got pseudo-element ::before not at the end of a selector"
         )
