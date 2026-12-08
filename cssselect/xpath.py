@@ -997,18 +997,13 @@ class HTMLTranslator(GenericTranslator):
     # Links are never visited, the implementation for :visited is the same
     # as in GenericTranslator
 
-    # An element is a descendant of a disabled fieldset ancestor unless it is
-    # a descendant of that fieldset's own first legend element child. lxml's
-    # XPath evaluator has no generate-id() or current(), so the exemption is
-    # tested by checking whether any ancestor legend is also the first legend
-    # child of a disabled ancestor fieldset; with several nested disabled
-    # fieldsets this can exempt an element that a fully spec-accurate
-    # algorithm would still treat as disabled.
+    # Each disabled fieldset contributes at most one exemption: its first
+    # legend child, if that legend is also an ancestor of the control.
+    # The control is disabled if any disabled fieldset has no such exemption.
     _disabled_by_fieldset = (
-        "ancestor::fieldset[@disabled] and not("
-        "count(ancestor::legend | ancestor::fieldset[@disabled]/legend[1]) < "
-        "count(ancestor::legend) + count(ancestor::fieldset[@disabled]/legend[1])"
-        ")"
+        "count(ancestor::fieldset[@disabled]) > "
+        "count(ancestor::legend[parent::fieldset[@disabled] and "
+        "not(preceding-sibling::legend)])"
     )
 
     def xpath_disabled_pseudo(self, xpath: XPathExpr) -> XPathExpr:

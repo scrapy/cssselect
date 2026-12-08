@@ -1835,6 +1835,33 @@ class TestCssselect(unittest.TestCase):
             "checkbox-disabled-checked",
         ]
 
+    def test_select_nested_disabled_fieldsets(self) -> None:
+        document = etree.fromstring(
+            """<form>
+              <fieldset disabled="">
+                <legend><input id="exempt"/></legend>
+                <fieldset disabled="">
+                  <legend><input id="outer-disabled"/></legend>
+                  <input id="both-disabled"/>
+                </fieldset>
+              </fieldset>
+              <fieldset disabled="">
+                <legend><input id="first-legend"/></legend>
+                <legend><input id="second-legend"/></legend>
+              </fieldset>
+            </form>"""
+        )
+        translator = HTMLTranslator()
+        assert document.xpath(translator.css_to_xpath("input:disabled") + "/@id") == [
+            "outer-disabled",
+            "both-disabled",
+            "second-legend",
+        ]
+        assert document.xpath(translator.css_to_xpath("input:enabled") + "/@id") == [
+            "exempt",
+            "first-legend",
+        ]
+
     def test_select_complex_negation(self) -> None:
         """``*:not(S)`` selects exactly ``*`` minus ``S``."""
         document = etree.fromstring(HTML_IDS)
