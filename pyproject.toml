@@ -22,11 +22,15 @@ classifiers = [
     "Programming Language :: Python :: 3.15",
     "Programming Language :: Python :: Implementation :: CPython",
     "Programming Language :: Python :: Implementation :: PyPy",
+    "Typing :: Typed",
 ]
 dynamic = ["version"]
 
 [project.urls]
 "Homepage" = "https://github.com/scrapy/cssselect"
+"Documentation" = "https://cssselect.readthedocs.io/"
+"Issues" = "https://github.com/scrapy/cssselect/issues"
+"Changelog" = "https://github.com/scrapy/cssselect/blob/master/CHANGES"
 
 [tool.hatch.version]
 path = "cssselect/__init__.py"
