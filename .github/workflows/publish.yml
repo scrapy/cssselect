@@ -20,6 +20,16 @@ jobs:
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
         python-version: "3.14"
+    - name: Check that the tag matches the package version
+      run: |
+        python3 - <<'PY'
+        import os
+        from cssselect import __version__
+
+        tag = os.environ["GITHUB_REF_NAME"]
+        if tag != f"v{__version__}":
+            raise SystemExit(f"Tag {tag} does not match cssselect version {__version__}")
+        PY
     - name: Install pypa/build
       run: python3 -m pip install build --user
     - name: Build a binary wheel and a source tarball
