@@ -30,7 +30,7 @@ dynamic = ["version"]
 "Homepage" = "https://github.com/scrapy/cssselect"
 "Documentation" = "https://cssselect.readthedocs.io/"
 "Issues" = "https://github.com/scrapy/cssselect/issues"
-"Changelog" = "https://github.com/scrapy/cssselect/blob/master/CHANGES"
+"Changelog" = "https://cssselect.readthedocs.io/en/stable/#changelog"
 
 [tool.hatch.version]
 path = "cssselect/__init__.py"
