@@ -1859,6 +1859,33 @@ class TestCssselect(unittest.TestCase):
                     element for element in all_elements if element not in matching
                 ]
 
+    def test_select_nested_fieldset_in_disabled_fieldset(self) -> None:
+        """A fieldset inside a disabled fieldset is disabled too.
+
+        Unless it is inside the first legend of the disabled fieldset.
+        """
+        document = etree.fromstring(
+            "<r>"
+            '<fieldset id="outer" disabled="disabled">'
+            '<fieldset id="inner"><input id="inner-input"/></fieldset>'
+            '<legend><fieldset id="in-legend"/></legend>'
+            '<div><fieldset id="deep"/></div>'
+            "</fieldset>"
+            '<fieldset id="free"><fieldset id="free-inner"/></fieldset>'
+            "</r>"
+        )
+        css_to_xpath = HTMLTranslator().css_to_xpath
+
+        def pcss(css: str) -> list[str]:
+            items = typing.cast(
+                "list[etree._Element]", document.xpath(css_to_xpath(css))
+            )
+            return [element.get("id", "nil") for element in items]
+
+        assert pcss("fieldset:disabled") == ["outer", "inner", "deep"]
+        assert pcss("fieldset:enabled") == ["in-legend", "free", "free-inner"]
+        assert pcss("input:disabled") == ["inner-input"]
+
     def test_select_long_selector_list(self) -> None:
         """A selector list is joined in a single ``or`` chain.
 
