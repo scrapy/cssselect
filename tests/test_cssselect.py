@@ -1902,6 +1902,70 @@ class TestCssselect(unittest.TestCase):
         )
         assert len(document.xpath(xpath)) == 1
 
+    def test_translate_long_flat_chain(self) -> None:
+        """A long flat chain translates without recursing per step.
+
+        ``.a`` repeated about 500 times (roughly 1 KB of selector)
+        used to exhaust the default recursion limit in
+        ``GenericTranslator.xpath()``, and building the condition by
+        concatenating the whole string at every step was quadratic
+        in the length of the chain. The same held for a descendant
+        chain and the path built by ``XPathExpr.join()``.
+        """
+        css_to_xpath = GenericTranslator().css_to_xpath
+
+        xpath = css_to_xpath(".a" * 2000)
+        assert xpath.count("contains(concat(") == 2000
+        assert xpath.startswith("descendant-or-self::*[(((")
+        assert xpath.endswith("' a '))]")
+
+        xpath = css_to_xpath("a " * 2000 + "b")
+        assert xpath == "descendant-or-self::" + "a/descendant::" * 2000 + "b"
+
+        xpath = css_to_xpath("[x=y]" * 2000)
+        assert xpath.count("@x = 'y'") == 2000
+
+        xpath = css_to_xpath(":empty" * 2000)
+        assert xpath.count("not(string-length())") == 2000
+
+        # A subclass overriding a chain step still gets called.
+        class Counting(GenericTranslator):
+            classes = 0
+
+            def xpath_class(self, class_selector):  # type: ignore[no-untyped-def]
+                Counting.classes += 1
+                return super().xpath_class(class_selector)
+
+        Counting().css_to_xpath("div.a.b")
+        assert Counting.classes == 2
+
+    def test_xpathexpr_join_reuse_and_self_join(self) -> None:
+        """join() copies other's condition instead of aliasing it.
+
+        Reusing ``other`` after a join (or joining an expression with
+        itself) must not let later add_condition() calls on either
+        side corrupt the other.
+        """
+        left = XPathExpr(path="p/", element="a")
+        left.add_condition("c1")
+        right = XPathExpr(path="q/", element="b")
+        right.add_condition("c2")
+
+        left.join("/", right)
+        assert str(left) == "p/a[c1]/q/b[c2]"
+
+        left.add_condition("c3")
+        right.add_condition("c4")
+        assert str(left) == "p/a[c1]/q/b[(c2) and (c3)]"
+        assert str(right) == "q/b[(c2) and (c4)]"
+
+        expr = XPathExpr(path="p/", element="a")
+        expr.add_condition("c1")
+        expr.join("/", expr)
+        assert str(expr) == "p/a[c1]/p/a[c1]"
+        expr.add_condition("c2")
+        assert str(expr) == "p/a[c1]/p/a[(c1) and (c2)]"
+
     def test_select_with_namespace(self) -> None:
         # The document prefix (n) deliberately differs from the selector
         # prefix (ns): matching must go through the namespace mapping, not
