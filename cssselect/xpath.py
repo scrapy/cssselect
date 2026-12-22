@@ -270,7 +270,10 @@ class GenericTranslator:
         tree = getattr(selector, "parsed_tree", None)
         if not tree:
             raise TypeError(f"Expected a parsed selector, got {selector!r}")
-        xpath = self.xpath(tree)
+        try:
+            xpath = self.xpath(tree)
+        except RecursionError:
+            raise ExpressionError("Selector is nested too deeply") from None
         assert isinstance(xpath, self.xpathexpr_cls)  # help debug a missing 'return'
         if translate_pseudo_elements and selector.pseudo_element:
             xpath = self.xpath_pseudo_element(xpath, selector.pseudo_element)

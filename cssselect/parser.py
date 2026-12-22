@@ -577,7 +577,10 @@ def parse(css: str) -> list[Selector]:
 
     stream = TokenStream(tokenize(css))
     stream.source = css
-    return list(parse_selector_group(stream))
+    try:
+        return list(parse_selector_group(stream))
+    except RecursionError:
+        raise SelectorSyntaxError("Selector is nested too deeply") from None
 
 
 #    except SelectorSyntaxError:
@@ -792,7 +795,7 @@ def parse_arguments(stream: TokenStream) -> list[Token]:  # noqa: RET503
             raise SelectorSyntaxError(f"Expected an argument, got {next_}")
 
 
-def _parse_relative_selector(stream: TokenStream) -> list[tuple[Token, Selector]]:
+def parse_relative_selector(stream: TokenStream) -> list[tuple[Token, Selector]]:
     """Parse the relative selector list of a :has() argument, i.e. a
     comma-separated list of complex selectors, each optionally preceded by a
     combinator."""
@@ -834,19 +837,7 @@ def _parse_relative_selector(stream: TokenStream) -> list[tuple[Token, Selector]
     return arguments
 
 
-def parse_relative_selector(
-    stream: TokenStream,
-) -> list[tuple[Token, Selector]]:
-    stream.depth = getattr(stream, "depth", 0) + 1
-    try:
-        if stream.depth > _MAX_FUNCTION_NESTING_DEPTH:
-            raise SelectorSyntaxError("Selector is nested too deeply")
-        return _parse_relative_selector(stream)
-    finally:
-        stream.depth -= 1
-
-
-def _parse_simple_selector_arguments(stream: TokenStream) -> list[Tree]:
+def parse_simple_selector_arguments(stream: TokenStream) -> list[Tree]:
     arguments = []
     while 1:
         result, pseudo_element = parse_simple_selector(
@@ -867,16 +858,6 @@ def _parse_simple_selector_arguments(stream: TokenStream) -> list[Tree]:
         else:
             raise SelectorSyntaxError(f"Expected an argument, got {next_}")
     return arguments
-
-
-def parse_simple_selector_arguments(stream: TokenStream) -> list[Tree]:
-    stream.depth = getattr(stream, "depth", 0) + 1
-    try:
-        if stream.depth > _MAX_FUNCTION_NESTING_DEPTH:
-            raise SelectorSyntaxError("Selector is nested too deeply")
-        return _parse_simple_selector_arguments(stream)
-    finally:
-        stream.depth -= 1
 
 
 def parse_attrib(selector: Tree, stream: TokenStream) -> Attrib:
@@ -1222,9 +1203,6 @@ def tokenize(s: str) -> Iterator[Token]:
     yield EOFToken(pos)
 
 
-_MAX_FUNCTION_NESTING_DEPTH = 50
-
-
 class TokenStream:
     def __init__(self, tokens: Iterable[Token], source: str | None = None) -> None:
         self.used: list[Token] = []
@@ -1232,7 +1210,6 @@ class TokenStream:
         self.source = source
         self.peeked: Token | None = None
         self._peeking = False
-        self.depth = 0
         self.next_token = self.tokens.__next__
 
     def next(self) -> Token:

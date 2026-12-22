@@ -700,20 +700,15 @@ class TestCssselect(unittest.TestCase):
         assert get_error(":has(a b)") is None
         assert get_error(":has(a, b)") is None
 
-    def test_nesting_depth_limit(self) -> None:
-        max_depth = 50
-
-        is_selector = ":is(" * max_depth + "a" + ")" * max_depth
-        parse(is_selector)
-        GenericTranslator().css_to_xpath(is_selector)
+    def test_deeply_nested_selector_raises_selector_syntax_error(self) -> None:
+        selector = ":is(" * 500 + "a" + ")" * 500
         with pytest.raises(SelectorSyntaxError, match="nested too deeply"):
-            parse(":is(" * (max_depth + 1) + "a" + ")" * (max_depth + 1))
+            parse(selector)
 
-        has_selector = ":has(" * max_depth + "a" + ")" * max_depth
-        parse(has_selector)
-        GenericTranslator().css_to_xpath(has_selector)
-        with pytest.raises(SelectorSyntaxError, match="nested too deeply"):
-            parse(":has(" * (max_depth + 1) + "a" + ")" * (max_depth + 1))
+    def test_deeply_nested_selector_raises_expression_error(self) -> None:
+        selector = ".a" * 500
+        with pytest.raises(ExpressionError, match="nested too deeply"):
+            GenericTranslator().css_to_xpath(selector)
 
     def test_translation(self) -> None:
         def xpath(css: str) -> str:
