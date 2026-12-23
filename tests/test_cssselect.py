@@ -331,6 +331,45 @@ class TestCssselect(unittest.TestCase):
             ("Element[baz]", "after"),
         ]
 
+        # User action and logical combination pseudo-classes may follow
+        # a pseudo-element (Selectors Level 4, section 3.6.3). They are
+        # part of the parsed tree, like pseudo-classes written before
+        # the pseudo-element.
+        assert parse_one(".something::before:hover") == (
+            "Pseudo[Class[Element[*].something]:hover]",
+            "before",
+        )
+        assert parse_one("foo:before:focus") == (
+            "Pseudo[Element[foo]:focus]",
+            "before",
+        )
+        assert parse_one("foo::before:hover:active") == (
+            "Pseudo[Pseudo[Element[foo]:hover]:active]",
+            "before",
+        )
+        assert parse_one("foo::before:is(:hover, :focus-visible)") == (
+            (
+                "Matching[Element[foo]:is(Pseudo[Element[*]:hover], "
+                "Pseudo[Element[*]:focus-visible])]"
+            ),
+            "before",
+        )
+        assert parse_one("foo::before:where(:focus-within)") == (
+            (
+                "SpecificityAdjustment[Element[foo]:where("
+                "Pseudo[Element[*]:focus-within])]"
+            ),
+            "before",
+        )
+        assert parse_one("foo::before:not(:hover)") == (
+            "Negation[Element[foo]:not(Pseudo[Element[*]:hover])]",
+            "before",
+        )
+        assert parse_one("foo::attr(name):hover") == (
+            "Pseudo[Element[foo]:hover]",
+            "FunctionalPseudoElement[::attr(['name'])]",
+        )
+
         # Special cases for CSS 2.1 pseudo-elements are ignored by default
         for pseudo in ("after", "before", "first-line", "first-letter"):
             (selector,) = parse(f"e:{pseudo}")
@@ -345,6 +384,12 @@ class TestCssselect(unittest.TestCase):
         assert tr.selector_to_xpath(selector, prefix="") == "e"
         with pytest.raises(ExpressionError):
             tr.selector_to_xpath(selector, translate_pseudo_elements=True)
+
+        # A user action pseudo-class after a pseudo-element never
+        # matches, like one written before it.
+        (selector,) = parse("e::before:hover")
+        assert selector.pseudo_element == "before"
+        assert tr.selector_to_xpath(selector, prefix="") == "e[0]"
 
         # Special test for the unicode symbols and ':scope' element if check
         # Errors if use repr() instead of __repr__()
@@ -402,6 +447,10 @@ class TestCssselect(unittest.TestCase):
         assert specificity("foo:before") == (0, 0, 2)
         assert specificity("foo::before") == (0, 0, 2)
         assert specificity("foo:empty::before") == (0, 1, 2)
+        assert specificity(".something::before:hover") == (0, 2, 1)
+        assert specificity("foo::before:is(:hover, :focus)") == (0, 1, 2)
+        assert specificity("foo::before:where(:hover)") == (0, 0, 2)
+        assert specificity("foo::before:not(:hover)") == (0, 1, 2)
 
         assert specificity("#lorem + foo#ipsum:first-child > bar:first-line") == (
             2,
@@ -477,6 +526,10 @@ class TestCssselect(unittest.TestCase):
         css2css("foo:empty")
         css2css("foo::before")
         css2css("foo:empty::before")
+        # Pseudo-classes after a pseudo-element are part of the parsed
+        # tree, so canonical() writes them before the pseudo-element.
+        css2css(".something::before:hover", ".something:hover::before")
+        css2css("foo::before:is(:hover)", "foo:is(:hover)::before")
         css2css('::name(arg + "val" - 3)', "::name(arg+'val'-3)")
         css2css("#lorem + foo#ipsum:first-child > bar::first-line")
         css2css("foo > *")
@@ -598,6 +651,36 @@ class TestCssselect(unittest.TestCase):
         assert get_error("li:before a") == (
             "Got pseudo-element ::before not at the end of a selector"
         )
+        # Only user action and logical combination pseudo-classes may
+        # follow a pseudo-element, and the latter pass the restriction
+        # on to their arguments.
+        for css in (
+            "a::before:visited",
+            "a::before:scope",
+            "a::before.foo",
+            "a::before#foo",
+            "a::before[href]",
+            "a::before::after",
+            "a::before:after",
+            "a::before:hover > b",
+            "a::before:hover b",
+            "a::before:has(b)",
+            "a::before:lang(en)",
+            "a::before:nth-child(2)",
+            "a::before:is(.foo)",
+            "a::before:is(foo)",
+            "a::before:is(:empty)",
+            "a::before:is(:hover.foo)",
+            "a::before:where(*)",
+            "a::before:not(.foo)",
+            "a::before:not(a > :hover)",
+        ):
+            assert get_error(css) == (
+                "Got pseudo-element ::before not at the end of a selector"
+            ), css
+        assert get_error("a::before:hover") is None
+        assert get_error("a::before:is(:hover, :focus)") is None
+        assert get_error("a::before:not(:is(:hover))") is None
         assert get_error(":not(:before)") == (
             "Got pseudo-element ::before inside :not() at 12"
         )
