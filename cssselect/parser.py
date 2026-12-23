@@ -624,6 +624,52 @@ def parse_selector(stream: TokenStream) -> tuple[Tree, PseudoElement | None]:
     return result, pseudo_element
 
 
+# Selectors Level 4, section 3.6.3: a pseudo-element may be followed by
+# any combination of the user action pseudo-classes and the logical
+# combination pseudo-classes (:is(), :where(), :matches() and :not()).
+# The logical combination pseudo-classes pass this restriction on to
+# their arguments, so e.g. "::before:is(:hover)" is valid but
+# "::before:is(.foo)" is not.
+_USER_ACTION_PSEUDO_CLASSES = frozenset(
+    {"hover", "active", "focus", "focus-visible", "focus-within"}
+)
+_LOGICAL_PSEUDO_CLASSES = frozenset({"is", "where", "matches", "not"})
+
+
+def _is_allowed_after_pseudo_element(selector: Tree) -> bool:
+    """Whether *selector*, a compound selector used as an argument of a
+    logical combination pseudo-class following a pseudo-element, only
+    contains pseudo-classes allowed in that position."""
+    if isinstance(selector, Pseudo):
+        base = selector.selector
+        return (
+            selector.ident in _USER_ACTION_PSEUDO_CLASSES
+            and isinstance(base, Element)
+            and base.element is None
+            and base.namespace is None
+        )
+    if isinstance(selector, Negation):
+        base = selector.selector
+        return (
+            isinstance(base, Element)
+            and base.element is None
+            and base.namespace is None
+            and _is_allowed_after_pseudo_element(selector.subselector)
+        )
+    if isinstance(selector, (Matching, SpecificityAdjustment)):
+        base = selector.selector
+        return (
+            isinstance(base, Element)
+            and base.element is None
+            and base.namespace is None
+            and all(
+                _is_allowed_after_pseudo_element(argument)
+                for argument in selector.selector_list
+            )
+        )
+    return False
+
+
 def parse_simple_selector(
     stream: TokenStream,
     inside_negation: bool = False,
@@ -665,7 +711,7 @@ def parse_simple_selector(
         peek = stream.peek()
         if peek.type in ("S", "EOF") or peek.is_delim(",", "+", ">", "~", ")"):
             break
-        if pseudo_element:
+        if pseudo_element and peek != ("DELIM", ":"):
             raise SelectorSyntaxError(
                 f"Got pseudo-element ::{pseudo_element} not at the end of a selector"
             )
@@ -689,6 +735,11 @@ def parse_simple_selector(
         elif peek == ("DELIM", ":"):
             stream.next()
             if stream.peek() == ("DELIM", ":"):
+                if pseudo_element:
+                    raise SelectorSyntaxError(
+                        f"Got pseudo-element ::{pseudo_element} "
+                        "not at the end of a selector"
+                    )
                 stream.next()
                 pseudo_element = stream.next_ident()
                 if stream.peek() == ("DELIM", "("):
@@ -701,9 +752,22 @@ def parse_simple_selector(
             if ident.lower() in ("first-line", "first-letter", "before", "after"):
                 # Special case: CSS 2.1 pseudo-elements can have a single ':'
                 # Any new pseudo-element must have two.
+                if pseudo_element:
+                    raise SelectorSyntaxError(
+                        f"Got pseudo-element ::{pseudo_element} "
+                        "not at the end of a selector"
+                    )
                 pseudo_element = str(ident)
                 continue
             if stream.peek() != ("DELIM", "("):
+                if (
+                    pseudo_element
+                    and ascii_lower(ident) not in _USER_ACTION_PSEUDO_CLASSES
+                ):
+                    raise SelectorSyntaxError(
+                        f"Got pseudo-element ::{pseudo_element} "
+                        "not at the end of a selector"
+                    )
                 result = Pseudo(result, ident)
                 # :scope is only supported at the start of a selector,
                 # i.e. never in :is()/:where()/:matches() or :has()
@@ -720,6 +784,11 @@ def parse_simple_selector(
                         'Got pseudo-class ":scope" not at the start of a selector'
                     )
                 continue
+            if pseudo_element and ascii_lower(ident) not in _LOGICAL_PSEUDO_CLASSES:
+                raise SelectorSyntaxError(
+                    f"Got pseudo-element ::{pseudo_element} "
+                    "not at the end of a selector"
+                )
             stream.next()
             stream.skip_whitespace()
             if ident.lower() == "not":
@@ -769,6 +838,26 @@ def parse_simple_selector(
                 result = SpecificityAdjustment(result, selectors)
             else:
                 result = Function(result, ident, parse_arguments(stream))
+            if pseudo_element:
+                # A logical combination pseudo-class after a
+                # pseudo-element passes the restriction on what may
+                # follow the pseudo-element to its arguments.
+                if isinstance(result, Negation):
+                    arguments_allowed = _is_allowed_after_pseudo_element(
+                        result.subselector
+                    )
+                elif isinstance(result, (Matching, SpecificityAdjustment)):
+                    arguments_allowed = all(
+                        _is_allowed_after_pseudo_element(argument)
+                        for argument in result.selector_list
+                    )
+                else:  # pragma: no cover - rejected above
+                    arguments_allowed = False
+                if not arguments_allowed:
+                    raise SelectorSyntaxError(
+                        f"Got pseudo-element ::{pseudo_element} "
+                        "not at the end of a selector"
+                    )
         else:
             raise SelectorSyntaxError(f"Expected selector, got {peek}")
     if len(stream.used) == selector_start:
