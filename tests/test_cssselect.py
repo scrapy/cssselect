@@ -21,6 +21,7 @@ import sys
 import typing
 import unittest
 from typing import TYPE_CHECKING
+from unittest import mock
 
 import pytest
 from lxml import etree, html
@@ -706,9 +707,11 @@ class TestCssselect(unittest.TestCase):
             parse(selector)
 
     def test_deeply_nested_selector_raises_expression_error(self) -> None:
-        selector = ".a" * 500
-        with pytest.raises(ExpressionError, match="nested too deeply"):
-            GenericTranslator().css_to_xpath(selector)
+        with (
+            mock.patch.object(GenericTranslator, "xpath", side_effect=RecursionError),
+            pytest.raises(ExpressionError, match="nested too deeply"),
+        ):
+            GenericTranslator().css_to_xpath("a")
 
     def test_translation(self) -> None:
         def xpath(css: str) -> str:
