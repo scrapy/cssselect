@@ -936,6 +936,13 @@ def _parse_series_integer(s: str) -> int:
 # own, as in "2n + 1" or "2n- 1".
 _match_series_spaced_b = re.compile(" ?[+-] ?[0-9]+").fullmatch
 
+# The identifiers allowed in An+B (CSS Syntax Level 3, §6.2), by decoded
+# value: odd, even, n, -n, n-, -n-, and n- or -n- followed by digits. The
+# "n..." after a number, as in "2n" or "2n-1", is one of these identifiers
+# too, so "2n3" is rejected. Escapes count as what they decode to: "n-\33 "
+# is "n-3", but "\33 " (3) and "\2b n" (+n) are not allowed.
+_match_series_ident = re.compile("odd|even|-?n(?:-[0-9]*)?").fullmatch
+
 
 def parse_series(tokens: Iterable[Token]) -> tuple[int, int]:
     """Parses the arguments for :nth-child() and friends."""
@@ -945,6 +952,8 @@ def parse_series(tokens: Iterable[Token]) -> tuple[int, int]:
         if token.type == "STRING":
             raise ValueError("String tokens not allowed in series.")
         value = cast("str", token.value)
+        if token.type == "IDENT" and not _match_series_ident(ascii_lower(value)):
+            raise ValueError(f"Invalid identifier in series: {value!r}")
         if end is not None and token.pos != end:
             # Whitespace or a comment between two tokens, which must not
             # join them: "1 2" is not "12". An escaped identifier is longer
