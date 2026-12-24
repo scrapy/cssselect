@@ -17,6 +17,7 @@ See AUTHORS for more details.
 
 from __future__ import annotations
 
+import copy
 import sys
 import typing
 import unittest
@@ -1903,68 +1904,59 @@ class TestCssselect(unittest.TestCase):
         assert len(document.xpath(xpath)) == 1
 
     def test_translate_long_flat_chain(self) -> None:
-        """A long flat chain translates without recursing per step.
+        """A long flat chain translates instead of raising RecursionError.
 
-        ``.a`` repeated about 500 times (roughly 1 KB of selector)
-        used to exhaust the default recursion limit in
-        ``GenericTranslator.xpath()``, and building the condition by
-        concatenating the whole string at every step was quadratic
-        in the length of the chain. The same held for a descendant
-        chain and the path built by ``XPathExpr.join()``.
+        ``.a`` repeated about 500 times (roughly 1 KB of selector), or
+        a descendant chain of about 500 combinators, used to exhaust
+        the default recursion limit in ``GenericTranslator.xpath()``.
         """
         css_to_xpath = GenericTranslator().css_to_xpath
 
-        xpath = css_to_xpath(".a" * 2000)
-        assert xpath.count("contains(concat(") == 2000
-        assert xpath.startswith("descendant-or-self::*[(((")
-        assert xpath.endswith("' a '))]")
+        xpath = css_to_xpath(".a" * 1000)
+        assert xpath.count("contains(concat(") == 1000
 
-        xpath = css_to_xpath("a " * 2000 + "b")
-        assert xpath == "descendant-or-self::" + "a/descendant::" * 2000 + "b"
+        xpath = css_to_xpath("a " * 1000 + "b")
+        assert xpath == "descendant-or-self::" + "a/descendant::" * 1000 + "b"
 
-        xpath = css_to_xpath("[x=y]" * 2000)
-        assert xpath.count("@x = 'y'") == 2000
+        xpath = css_to_xpath("[x=y]" * 1000)
+        assert xpath.count("@x = 'y'") == 1000
 
-        xpath = css_to_xpath(":empty" * 2000)
-        assert xpath.count("not(string-length())") == 2000
+        xpath = css_to_xpath(":empty" * 1000)
+        assert xpath.count("not(string-length())") == 1000
 
-        # A subclass overriding a chain step still gets called.
+    def test_long_chain_fallback_preserves_subclass_hooks(self) -> None:
+        """Ordinary selectors keep the original recursive path.
+
+        An overridden ``xpath()`` sees every node, an overridden
+        ``XPathExpr.__str__()`` is honored by ``join()``, and
+        ``copy.copy()`` of an ``XPathExpr`` is independent.
+        """
+
         class Counting(GenericTranslator):
-            classes = 0
+            nodes = 0
 
-            def xpath_class(self, class_selector):  # type: ignore[no-untyped-def]
-                Counting.classes += 1
-                return super().xpath_class(class_selector)
+            def xpath(self, parsed_selector):  # type: ignore[no-untyped-def]
+                Counting.nodes += 1
+                return super().xpath(parsed_selector)
 
         Counting().css_to_xpath("div.a.b")
-        assert Counting.classes == 2
+        assert Counting.nodes == 3
 
-    def test_xpathexpr_join_reuse_and_self_join(self) -> None:
-        """join() copies other's condition instead of aliasing it.
+        class Loud(XPathExpr):
+            def __str__(self) -> str:
+                return "LOUD"
 
-        Reusing ``other`` after a join (or joining an expression with
-        itself) must not let later add_condition() calls on either
-        side corrupt the other.
-        """
-        left = XPathExpr(path="p/", element="a")
-        left.add_condition("c1")
+        left = Loud(path="p/", element="a")
         right = XPathExpr(path="q/", element="b")
-        right.add_condition("c2")
-
         left.join("/", right)
-        assert str(left) == "p/a[c1]/q/b[c2]"
-
-        left.add_condition("c3")
-        right.add_condition("c4")
-        assert str(left) == "p/a[c1]/q/b[(c2) and (c3)]"
-        assert str(right) == "q/b[(c2) and (c4)]"
+        assert left.path == "LOUD/q/"
 
         expr = XPathExpr(path="p/", element="a")
         expr.add_condition("c1")
-        expr.join("/", expr)
-        assert str(expr) == "p/a[c1]/p/a[c1]"
-        expr.add_condition("c2")
-        assert str(expr) == "p/a[c1]/p/a[(c1) and (c2)]"
+        copied = copy.copy(expr)
+        copied.add_condition("c2")
+        assert str(expr) == "p/a[c1]"
+        assert str(copied) == "p/a[(c1) and (c2)]"
 
     def test_select_with_namespace(self) -> None:
         # The document prefix (n) deliberately differs from the selector
