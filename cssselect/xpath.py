@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 import sys
+import threading
 from string import ascii_lowercase, ascii_uppercase
 from typing import TYPE_CHECKING, Self, cast
 
@@ -322,6 +323,13 @@ class GenericTranslator:
         Hash,
     )
 
+    # Whether this thread is already applying the long-chain fallback
+    # below, so a RecursionError from inside it is not retried. This
+    # must not be plain instance state: a translator may be shared
+    # between threads (parsel does this), and one thread being in the
+    # fallback must not make another thread re-raise.
+    _xpath_fallback_state = threading.local()
+
     def xpath(self, parsed_selector: Tree) -> XPathExpr:
         """Translate any parsed selector object."""
         type_name = type(parsed_selector).__name__
@@ -334,7 +342,7 @@ class GenericTranslator:
         try:
             return method(parsed_selector)
         except RecursionError:
-            if getattr(self, "_xpath_fallback_active", False):
+            if getattr(self._xpath_fallback_state, "active", False):
                 raise
             # Only rescue genuine exhaustion: a RecursionError raised
             # by a hook while the stack is shallow is not ours to retry.
@@ -351,11 +359,11 @@ class GenericTranslator:
             # chain with an explicit stack instead. Ordinary selectors
             # keep the original path exactly: no extra work, and an
             # overridden xpath() still sees every node.
-            self._xpath_fallback_active = True
+            self._xpath_fallback_state.active = True
             try:
                 result = self._xpath_long_chain(parsed_selector)
             finally:
-                self._xpath_fallback_active = False
+                self._xpath_fallback_state.active = False
             if result is None:
                 raise
             return result

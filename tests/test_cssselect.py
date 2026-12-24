@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import copy
 import sys
+import threading
 import typing
 import unittest
 from typing import TYPE_CHECKING
@@ -1923,6 +1924,35 @@ class TestCssselect(unittest.TestCase):
 
         xpath = css_to_xpath(":empty" * 1000)
         assert xpath.count("not(string-length())") == 1000
+
+    def test_translate_long_flat_chain_shared_translator_threads(self) -> None:
+        """A translator shared between threads translates in all of them.
+
+        The long-chain fallback guard is per-thread: one thread being
+        in the fallback must not make another thread re-raise the
+        RecursionError it was about to recover from.
+        """
+        translator = GenericTranslator()
+        selector = "a " * 3000 + "b"
+        expected = "descendant-or-self::" + "a/descendant::" * 3000 + "b"
+        results: list[str] = []
+        errors: list[BaseException] = []
+
+        def translate() -> None:
+            for _ in range(30):
+                try:
+                    results.append(translator.css_to_xpath(selector))
+                except BaseException as exc:  # noqa: BLE001
+                    errors.append(exc)
+
+        threads = [threading.Thread(target=translate) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        assert errors == []
+        assert results == [expected] * 120
 
     def test_long_chain_fallback_preserves_subclass_hooks(self) -> None:
         """Ordinary selectors keep the original recursive path.
