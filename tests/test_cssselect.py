@@ -17,7 +17,9 @@ See AUTHORS for more details.
 
 from __future__ import annotations
 
+import copy
 import sys
+import threading
 import typing
 import unittest
 from typing import TYPE_CHECKING
@@ -1901,6 +1903,90 @@ class TestCssselect(unittest.TestCase):
             "descendant-or-self::a[" + " or ".join(["(descendant::b)"] * 500) + "]"
         )
         assert len(document.xpath(xpath)) == 1
+
+    def test_translate_long_flat_chain(self) -> None:
+        """A long flat chain translates instead of raising RecursionError.
+
+        ``.a`` repeated about 500 times (roughly 1 KB of selector), or
+        a descendant chain of about 500 combinators, used to exhaust
+        the default recursion limit in ``GenericTranslator.xpath()``.
+        """
+        css_to_xpath = GenericTranslator().css_to_xpath
+
+        xpath = css_to_xpath(".a" * 1000)
+        assert xpath.count("contains(concat(") == 1000
+
+        xpath = css_to_xpath("a " * 1000 + "b")
+        assert xpath == "descendant-or-self::" + "a/descendant::" * 1000 + "b"
+
+        xpath = css_to_xpath("[x=y]" * 1000)
+        assert xpath.count("@x = 'y'") == 1000
+
+        xpath = css_to_xpath(":empty" * 1000)
+        assert xpath.count("not(string-length())") == 1000
+
+    def test_translate_long_flat_chain_shared_translator_threads(self) -> None:
+        """A translator shared between threads translates in all of them.
+
+        The long-chain fallback guard is per-thread: one thread being
+        in the fallback must not make another thread re-raise the
+        RecursionError it was about to recover from.
+        """
+        translator = GenericTranslator()
+        selector = "a " * 3000 + "b"
+        expected = "descendant-or-self::" + "a/descendant::" * 3000 + "b"
+        results: list[str] = []
+        errors: list[BaseException] = []
+
+        def translate() -> None:
+            for _ in range(30):
+                try:
+                    results.append(translator.css_to_xpath(selector))
+                except BaseException as exc:  # noqa: BLE001
+                    errors.append(exc)
+
+        threads = [threading.Thread(target=translate) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        assert errors == []
+        assert results == [expected] * 120
+
+    def test_long_chain_fallback_preserves_subclass_hooks(self) -> None:
+        """Ordinary selectors keep the original recursive path.
+
+        An overridden ``xpath()`` sees every node, an overridden
+        ``XPathExpr.__str__()`` is honored by ``join()``, and
+        ``copy.copy()`` of an ``XPathExpr`` is independent.
+        """
+
+        class Counting(GenericTranslator):
+            nodes = 0
+
+            def xpath(self, parsed_selector):  # type: ignore[no-untyped-def]
+                Counting.nodes += 1
+                return super().xpath(parsed_selector)
+
+        Counting().css_to_xpath("div.a.b")
+        assert Counting.nodes == 3
+
+        class Loud(XPathExpr):
+            def __str__(self) -> str:
+                return "LOUD"
+
+        left = Loud(path="p/", element="a")
+        right = XPathExpr(path="q/", element="b")
+        left.join("/", right)
+        assert left.path == "LOUD/q/"
+
+        expr = XPathExpr(path="p/", element="a")
+        expr.add_condition("c1")
+        copied = copy.copy(expr)
+        copied.add_condition("c2")
+        assert str(expr) == "p/a[c1]"
+        assert str(copied) == "p/a[(c1) and (c2)]"
 
     def test_select_with_namespace(self) -> None:
         # The document prefix (n) deliberately differs from the selector

@@ -14,6 +14,8 @@ See AUTHORS for more details.
 from __future__ import annotations
 
 import re
+import sys
+import threading
 from string import ascii_lowercase, ascii_uppercase
 from typing import TYPE_CHECKING, Self, cast
 
@@ -40,6 +42,7 @@ from cssselect.parser import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
+    from types import FrameType
 
 
 class ExpressionError(SelectorError, RuntimeError):
@@ -305,6 +308,28 @@ class GenericTranslator:
             s = "concat({})".format(",".join(parts_quoted))
         return s
 
+    # Node types that wrap an inner selector in ``.selector``; see
+    # _xpath_long_chain().
+    _chain_types = (
+        CombinedSelector,
+        Negation,
+        Relation,
+        Matching,
+        SpecificityAdjustment,
+        Function,
+        Pseudo,
+        Attrib,
+        Class,
+        Hash,
+    )
+
+    # Whether this thread is already applying the long-chain fallback
+    # below, so a RecursionError from inside it is not retried. This
+    # must not be plain instance state: a translator may be shared
+    # between threads (parsel does this), and one thread being in the
+    # fallback must not make another thread re-raise.
+    _xpath_fallback_state = threading.local()
+
     def xpath(self, parsed_selector: Tree) -> XPathExpr:
         """Translate any parsed selector object."""
         type_name = type(parsed_selector).__name__
@@ -314,21 +339,104 @@ class GenericTranslator:
         )
         if method is None:
             raise ExpressionError(f"{type_name} is not supported.")
+        try:
+            return method(parsed_selector)
+        except RecursionError:
+            if getattr(self._xpath_fallback_state, "active", False):
+                raise
+            # Only rescue genuine exhaustion: a RecursionError raised
+            # by a hook while the stack is shallow is not ours to retry.
+            depth = 0
+            frame: FrameType | None = sys._getframe()  # pylint: disable=protected-access
+            while frame is not None:
+                depth += 1
+                frame = frame.f_back
+            if sys.getrecursionlimit() - depth > 50:
+                raise
+            # A flat chain (``.a.a.a...``, ``a a a ...``) is as deep as
+            # it is long, so the recursive dispatch above exhausts the
+            # recursion limit at about 500 steps. Only then, walk the
+            # chain with an explicit stack instead. Ordinary selectors
+            # keep the original path exactly: no extra work, and an
+            # overridden xpath() still sees every node.
+            self._xpath_fallback_state.active = True
+            try:
+                result = self._xpath_long_chain(parsed_selector)
+            finally:
+                self._xpath_fallback_state.active = False
+            if result is None:
+                raise
+            return result
+
+    def _xpath_dispatch(self, parsed_selector: Tree) -> XPathExpr:
+        type_name = type(parsed_selector).__name__
+        method = cast(
+            "Callable[[Tree], XPathExpr] | None",
+            getattr(self, f"xpath_{type_name.lower()}", None),
+        )
+        if method is None:
+            raise ExpressionError(f"{type_name} is not supported.")
         return method(parsed_selector)
 
-    # Dispatched by parsed object type
+    def _xpath_long_chain(self, parsed_selector: Tree) -> XPathExpr | None:
+        stack: list[Tree] = []
+        node: Tree = parsed_selector
+        while type(node) in self._chain_types:
+            stack.append(node)
+            node = node.selector  # type: ignore[union-attr]
+        if len(stack) < 2 or self._xpath_hooks_overridden(stack):
+            # The recursion came from somewhere else (e.g. deeply
+            # nested functional pseudo-classes), or a subclass hook
+            # (xpath() / xpath_<type>()) is in play: applying the
+            # chain through the _xpath_<type>() helpers would bypass
+            # it for part of the chain and mix two behaviours, which
+            # is worse than the RecursionError. Signal the caller to
+            # re-raise it.
+            return None
+        xpath = self._xpath_dispatch(node)
+        for node in reversed(stack):
+            name = type(node).__name__.lower()
+            xpath = getattr(self, f"_xpath_{name}")(xpath, node)
+        return xpath
+
+    def _xpath_hooks_overridden(self, stack: list[Tree]) -> bool:
+        if "xpath" in self.__dict__ or type(self).xpath is not GenericTranslator.xpath:
+            return True
+        names = {f"xpath_{type(node).__name__.lower()}" for node in stack}
+        return any(
+            name in self.__dict__
+            or getattr(type(self), name, None)
+            is not getattr(GenericTranslator, name, None)
+            for name in names
+        )
+
+    # Dispatched by parsed object type. Each xpath_<type>() keeps its
+    # original signature for subclasses; the _xpath_<type>() helper
+    # does the work given the already-translated inner selector, so
+    # xpath() can apply a whole chain without recursing.
 
     def xpath_combinedselector(self, combined: CombinedSelector) -> XPathExpr:
         """Translate a combined selector."""
+        # Look the combinator up before translating the inner selector,
+        # as before, so error ordering is unchanged.
+        combinator = self.combinator_mapping[combined.combinator]
+        getattr(self, f"xpath_{combinator}_combinator")
+        return self._xpath_combinedselector(self.xpath(combined.selector), combined)
+
+    def _xpath_combinedselector(
+        self, left: XPathExpr, combined: CombinedSelector
+    ) -> XPathExpr:
         combinator = self.combinator_mapping[combined.combinator]
         method = cast(
             "Callable[[XPathExpr, XPathExpr], XPathExpr]",
             getattr(self, f"xpath_{combinator}_combinator"),
         )
-        return method(self.xpath(combined.selector), self.xpath(combined.subselector))
+        return method(left, self.xpath(combined.subselector))
 
     def xpath_negation(self, negation: Negation) -> XPathExpr:
-        xpath = self.xpath(negation.selector)
+        return self._xpath_negation(self.xpath(negation.selector), negation)
+
+    def _xpath_negation(self, xpath: XPathExpr, negation: Negation) -> XPathExpr:
         condition = self._xpath_match_condition(negation.subselector)
         if condition is None:
             # The argument matches every element, so :not() matches none.
@@ -361,6 +469,16 @@ class GenericTranslator:
         return sub_xpath.condition or None
 
     def xpath_relation(self, relation: Relation) -> XPathExpr:
+        # Arguments are translated before the inner selector, as
+        # before, so error ordering is unchanged.
+        conditions = self._xpath_relation_conditions(relation)
+        return self.xpath(relation.selector).add_condition(_or_conditions(conditions))
+
+    def _xpath_relation(self, xpath: XPathExpr, relation: Relation) -> XPathExpr:
+        conditions = self._xpath_relation_conditions(relation)
+        return xpath.add_condition(_or_conditions(conditions))
+
+    def _xpath_relation_conditions(self, relation: Relation) -> list[str]:
         conditions: list[str] = []
         for combinator, subselector in relation.arguments:
             method = cast(
@@ -371,17 +489,23 @@ class GenericTranslator:
                 ),
             )
             conditions.append(method(self.xpath(subselector.parsed_tree)))
-        return self.xpath(relation.selector).add_condition(_or_conditions(conditions))
+        return conditions
 
     def xpath_matching(self, matching: Matching) -> XPathExpr:
-        return self._xpath_add_selector_list_condition(
-            self.xpath(matching.selector), matching.selector_list
-        )
+        return self._xpath_matching(self.xpath(matching.selector), matching)
+
+    def _xpath_matching(self, xpath: XPathExpr, matching: Matching) -> XPathExpr:
+        return self._xpath_add_selector_list_condition(xpath, matching.selector_list)
 
     def xpath_specificityadjustment(self, matching: SpecificityAdjustment) -> XPathExpr:
-        return self._xpath_add_selector_list_condition(
-            self.xpath(matching.selector), matching.selector_list
+        return self._xpath_specificityadjustment(
+            self.xpath(matching.selector), matching
         )
+
+    def _xpath_specificityadjustment(
+        self, xpath: XPathExpr, matching: SpecificityAdjustment
+    ) -> XPathExpr:
+        return self._xpath_add_selector_list_condition(xpath, matching.selector_list)
 
     def _xpath_add_selector_list_condition(
         self, xpath: XPathExpr, selector_list: Iterable[Tree]
@@ -411,16 +535,28 @@ class GenericTranslator:
     def xpath_function(self, function: Function) -> XPathExpr:
         """Translate a functional pseudo-class."""
         method_name = "xpath_{}_function".format(function.name.replace("-", "_"))
+        if not getattr(self, method_name, None):
+            raise ExpressionError(f"The pseudo-class :{function.name}() is unknown")
+        return self._xpath_function(self.xpath(function.selector), function)
+
+    def _xpath_function(self, xpath: XPathExpr, function: Function) -> XPathExpr:
+        method_name = "xpath_{}_function".format(function.name.replace("-", "_"))
         method = cast(
             "Callable[[XPathExpr, Function], XPathExpr] | None",
             getattr(self, method_name, None),
         )
         if not method:
             raise ExpressionError(f"The pseudo-class :{function.name}() is unknown")
-        return method(self.xpath(function.selector), function)
+        return method(xpath, function)
 
     def xpath_pseudo(self, pseudo: Pseudo) -> XPathExpr:
         """Translate a pseudo-class."""
+        method_name = "xpath_{}_pseudo".format(pseudo.ident.replace("-", "_"))
+        if not getattr(self, method_name, None):
+            raise ExpressionError(f"The pseudo-class :{pseudo.ident} is unknown")
+        return self._xpath_pseudo(self.xpath(pseudo.selector), pseudo)
+
+    def _xpath_pseudo(self, xpath: XPathExpr, pseudo: Pseudo) -> XPathExpr:
         method_name = "xpath_{}_pseudo".format(pseudo.ident.replace("-", "_"))
         method = cast(
             "Callable[[XPathExpr], XPathExpr] | None",
@@ -428,10 +564,17 @@ class GenericTranslator:
         )
         if not method:
             raise ExpressionError(f"The pseudo-class :{pseudo.ident} is unknown")
-        return method(self.xpath(pseudo.selector))
+        return method(xpath)
 
     def xpath_attrib(self, selector: Attrib) -> XPathExpr:
         """Translate an attribute selector."""
+        # Look the operator up before translating the inner selector,
+        # as before, so error ordering is unchanged.
+        operator = self.attribute_operator_mapping[selector.operator]
+        getattr(self, f"xpath_attrib_{operator}")
+        return self._xpath_attrib(self.xpath(selector.selector), selector)
+
+    def _xpath_attrib(self, xpath: XPathExpr, selector: Attrib) -> XPathExpr:
         operator = self.attribute_operator_mapping[selector.operator]
         method = cast(
             "Callable[[XPathExpr, str, str | None], XPathExpr]",
@@ -493,23 +636,25 @@ class GenericTranslator:
             condition = f"not({attribute}[{condition}])"
             if not value:
                 condition = f"{attribute} and {condition}"
-            return self.xpath(selector.selector).add_condition(condition)
+            return xpath.add_condition(condition)
         if attribute is not None:
             condition = method(self.xpathexpr_cls(), attrib, value).condition
-            return self.xpath(selector.selector).add_condition(
-                f"{attribute}[{condition}]"
-            )
-        return method(self.xpath(selector.selector), attrib, value)
+            return xpath.add_condition(f"{attribute}[{condition}]")
+        return method(xpath, attrib, value)
 
     def xpath_class(self, class_selector: Class) -> XPathExpr:
         """Translate a class selector."""
+        return self._xpath_class(self.xpath(class_selector.selector), class_selector)
+
+    def _xpath_class(self, xpath: XPathExpr, class_selector: Class) -> XPathExpr:
         # .foo is defined as [class~=foo] in the spec.
-        xpath = self.xpath(class_selector.selector)
         return self.xpath_attrib_includes(xpath, "@class", class_selector.class_name)
 
     def xpath_hash(self, id_selector: Hash) -> XPathExpr:
         """Translate an ID selector."""
-        xpath = self.xpath(id_selector.selector)
+        return self._xpath_hash(self.xpath(id_selector.selector), id_selector)
+
+    def _xpath_hash(self, xpath: XPathExpr, id_selector: Hash) -> XPathExpr:
         return self.xpath_attrib_equals(xpath, "@id", id_selector.id)
 
     def xpath_element(self, selector: Element) -> XPathExpr:
