@@ -90,9 +90,9 @@ class Selector:
     def __init__(
         self,
         tree: Tree,
-        pseudo_element: PseudoElement | None = None
-    pseudo_classes: Tree | None = None,
-        pseudo_element_pseudo_classes: Tree | None = None,
+        pseudo_element: PseudoElement | None = None,
+    
+        pseudo_element_
     ) -> None:
         self.parsed_tree = tree
         if pseudo_element is not None and not isinstance(
@@ -772,7 +772,6 @@ def parse_simple_selector(
                     raise SelectorSyntaxError(
                         f"Got pseudo-element ::{pseudo_element} "
                         "not at the end of a selector"
-                    )ector"
                     )
                 stream.next()
                 pseudo_element = stream.next_ident()
@@ -790,7 +789,6 @@ def parse_simple_selector(
                     raise SelectorSyntaxError(
                         f"Got pseudo-element ::{pseudo_element} "
                         "not at the end of a selector"
-                    )ector"
                     )
                 pseudo_element = str(ident)
                 continue
@@ -802,7 +800,6 @@ def parse_simple_selector(
                     raise SelectorSyntaxError(
                         f"Got pseudo-element ::{pseudo_element} "
                         "not at the end of a selector"
-                    )ector"
                     )
                 if pseudo_element:
                 pseudo_classes = Pseudo(
@@ -829,7 +826,6 @@ def parse_simple_selector(
                 raise SelectorSyntaxError(
                     f"Got pseudo-element ::{pseudo_element} "
                     "not at the end of a selector"
-                    )ector"
                 )
             stream.next()
             saved_result = result
