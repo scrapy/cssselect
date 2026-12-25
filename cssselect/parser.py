@@ -67,6 +67,15 @@ Tree: TypeAlias = Union[
 PseudoElement: TypeAlias = Union["FunctionalPseudoElement", str]
 
 
+def _pseudo_classes_canonical(tree: Tree) -> str:
+    canonical = tree.canonical()
+    # The tree is rooted at a universal element, whose canonical form
+    # starts with "*"; only the pseudo-classes are written out.
+    if canonical.startswith("*:"):
+        return canonical[1:]
+    return canonical
+
+
 class Selector:
     """
     Represents a parsed selector.
@@ -78,7 +87,13 @@ class Selector:
 
     """
 
-    def __init__(self, tree: Tree, pseudo_element: PseudoElement | None = None) -> None:
+    def __init__(
+        self,
+        tree: Tree,
+        pseudo_element: PseudoElement | None = None
+    pseudo_classes: Tree | None = None,
+        pseudo_element_pseudo_classes: Tree | None = None,
+    ) -> None:
         self.parsed_tree = tree
         if pseudo_element is not None and not isinstance(
             pseudo_element, FunctionalPseudoElement
@@ -105,6 +120,10 @@ class Selector:
         #:
         #: .. _Lists3: http://www.w3.org/TR/2011/WD-css3-lists-20110524/#marker-pseudoelement
         self.pseudo_element = pseudo_element
+        # Pseudo-classes following the pseudo-element, e.g. :hover in
+        # "a::before:hover". They are kept apart from the parsed tree so
+        # that "a::before:hover" and "a:hover::before" stay distinct.
+        self.pseudo_element_pseudo_classes = pseudo_element_pseudo_classes
 
     def __repr__(self) -> str:
         if isinstance(self.pseudo_element, FunctionalPseudoElement):
@@ -113,6 +132,10 @@ class Selector:
             pseudo_element = f"::{self.pseudo_element}"
         else:
             pseudo_element = ""
+        if self.pseudo_element_pseudo_classes is not None:
+            pseudo_element += _pseudo_classes_canonical(
+                self.pseudo_element_pseudo_classes
+            )
         return f"{self.__class__.__name__}[{self.parsed_tree!r}{pseudo_element}]"
 
     def canonical(self) -> str:
@@ -123,6 +146,10 @@ class Selector:
             pseudo_element = f"::{_serialize_ident(self.pseudo_element)}"
         else:
             pseudo_element = ""
+        if self.pseudo_element_pseudo_classes is not None:
+            pseudo_element += _pseudo_classes_canonical(
+                self.pseudo_element_pseudo_classes
+            )
         res = f"{self.parsed_tree.canonical()}{pseudo_element}"
         # Strip a redundant universal selector from e.g. "*.foo" (but not
         # from e.g. "* > foo").
@@ -139,6 +166,9 @@ class Selector:
         a, b, c = self.parsed_tree.specificity()
         if self.pseudo_element:
             c += 1
+        if self.pseudo_element_pseudo_classes is not None:
+            a2, b2, c2 = self.pseudo_element_pseudo_classes.specificity()
+            a, b, c = a + a2, b + b2, c + c2
         return a, b, c
 
 
@@ -600,8 +630,10 @@ def parse_selector_group(stream: TokenStream) -> Iterator[Selector]:
             break
 
 
-def parse_selector(stream: TokenStream) -> tuple[Tree, PseudoElement | None]:
-    result, pseudo_element = parse_simple_selector(stream)
+def parse_selector(
+    stream: TokenStream,
+) -> tuple[Tree, PseudoElement | None, Tree | None]:
+    result, pseudo_element, pseudo_classes = parse_simple_selector(stream)
     while 1:
         stream.skip_whitespace()
         peek = stream.peek()
@@ -619,9 +651,9 @@ def parse_selector(stream: TokenStream) -> tuple[Tree, PseudoElement | None]:
             # By exclusion, the last parse_simple_selector() ended
             # at peek == ' '
             combinator = " "
-        next_selector, pseudo_element = parse_simple_selector(stream)
+        next_selector, pseudo_element, pseudo_classes = parse_simple_selector(stream)
         result = CombinedSelector(result, combinator, next_selector)
-    return result, pseudo_element
+    return result, pseudo_element, pseudo_classes
 
 
 # Selectors Level 4, section 3.6.3: a pseudo-element may be followed by
@@ -636,6 +668,12 @@ _USER_ACTION_PSEUDO_CLASSES = frozenset(
 _LOGICAL_PSEUDO_CLASSES = frozenset({"is", "where", "matches", "not"})
 
 
+def _is_universal_or_allowed(selector: Tree) -> bool:
+    if isinstance(selector, Element):
+        return selector.element is None and selector.namespace is None
+    return _is_allowed_after_pseudo_element(selector)
+
+
 def _is_allowed_after_pseudo_element(selector: Tree) -> bool:
     """Whether *selector*, a compound selector used as an argument of a
     logical combination pseudo-class following a pseudo-element, only
@@ -644,24 +682,18 @@ def _is_allowed_after_pseudo_element(selector: Tree) -> bool:
         base = selector.selector
         return (
             selector.ident in _USER_ACTION_PSEUDO_CLASSES
-            and isinstance(base, Element)
-            and base.element is None
-            and base.namespace is None
+            and _is_universal_or_allowed(base)
         )
     if isinstance(selector, Negation):
         base = selector.selector
         return (
-            isinstance(base, Element)
-            and base.element is None
-            and base.namespace is None
+            _is_universal_or_allowed(base)
             and _is_allowed_after_pseudo_element(selector.subselector)
         )
     if isinstance(selector, (Matching, SpecificityAdjustment)):
         base = selector.selector
         return (
-            isinstance(base, Element)
-            and base.element is None
-            and base.namespace is None
+            _is_universal_or_allowed(base)
             and all(
                 _is_allowed_after_pseudo_element(argument)
                 for argument in selector.selector_list
@@ -675,7 +707,7 @@ def parse_simple_selector(
     inside_negation: bool = False,
     inside_selector_list: bool = False,
     inside_relative_selector: bool = False,
-) -> tuple[Tree, PseudoElement | None]:
+) -> tuple[Tree, PseudoElement | None, Tree | None]:
     stream.skip_whitespace()
     selector_start = len(stream.used)
     # Whether the tokens preceding this compound selector (ignoring
@@ -707,6 +739,7 @@ def parse_simple_selector(
         element = namespace = None
     result: Tree = Element(namespace, element)
     pseudo_element: PseudoElement | None = None
+    pseudo_classes: Tree | None = None
     while 1:
         peek = stream.peek()
         if peek.type in ("S", "EOF") or peek.is_delim(",", "+", ">", "~", ")"):
@@ -739,6 +772,7 @@ def parse_simple_selector(
                     raise SelectorSyntaxError(
                         f"Got pseudo-element ::{pseudo_element} "
                         "not at the end of a selector"
+                    )ector"
                     )
                 stream.next()
                 pseudo_element = stream.next_ident()
@@ -756,6 +790,7 @@ def parse_simple_selector(
                     raise SelectorSyntaxError(
                         f"Got pseudo-element ::{pseudo_element} "
                         "not at the end of a selector"
+                    )ector"
                     )
                 pseudo_element = str(ident)
                 continue
@@ -767,7 +802,13 @@ def parse_simple_selector(
                     raise SelectorSyntaxError(
                         f"Got pseudo-element ::{pseudo_element} "
                         "not at the end of a selector"
+                    )ector"
                     )
+                if pseudo_element:
+                pseudo_classes = Pseudo(
+                    pseudo_classes or Element(None, None), ident
+                )
+            else:
                 result = Pseudo(result, ident)
                 # :scope is only supported at the start of a selector,
                 # i.e. never in :is()/:where()/:matches() or :has()
@@ -775,7 +816,7 @@ def parse_simple_selector(
                 # not selectors), and otherwise only when the tokens
                 # preceding its compound selector are the start of the
                 # input or a comma.
-                if result.ident == "scope" and (
+                if isinstance(result, Pseudo) and result.ident == "scope" and (
                     inside_selector_list
                     or inside_relative_selector
                     or not at_selector_start
@@ -788,8 +829,12 @@ def parse_simple_selector(
                 raise SelectorSyntaxError(
                     f"Got pseudo-element ::{pseudo_element} "
                     "not at the end of a selector"
+                    )ector"
                 )
             stream.next()
+            saved_result = result
+            if pseudo_element:
+                result = pseudo_classes or Element(None, None)
             stream.skip_whitespace()
             if ident.lower() == "not":
                 if inside_selector_list:
@@ -798,7 +843,7 @@ def parse_simple_selector(
                     )
                 if inside_negation:
                     raise SelectorSyntaxError("Got nested :not()")
-                argument, argument_pseudo_element = parse_simple_selector(
+                argument, argument_pseudo_element, _ = parse_simple_selector(
                     stream, inside_negation=True
                 )
                 while 1:
@@ -821,7 +866,7 @@ def parse_simple_selector(
                         raise SelectorSyntaxError(f"Expected ')', got {peek}")
                     else:
                         argument_combinator = " "
-                    next_selector, argument_pseudo_element = parse_simple_selector(
+                    next_selector, argument_pseudo_element, _ = parse_simple_selector(
                         stream, inside_negation=True
                     )
                     argument = CombinedSelector(
@@ -853,16 +898,18 @@ def parse_simple_selector(
                     )
                 else:  # pragma: no cover - rejected above
                     arguments_allowed = False
+                pseudo_classes = result
+                result = saved_result
                 if not arguments_allowed:
                     raise SelectorSyntaxError(
                         f"Got pseudo-element ::{pseudo_element} "
                         "not at the end of a selector"
-                    )
+                    )    
         else:
             raise SelectorSyntaxError(f"Expected selector, got {peek}")
     if len(stream.used) == selector_start:
         raise SelectorSyntaxError(f"Expected selector, got {stream.peek()}")
-    return result, pseudo_element
+    return result, pseudo_element, pseudo_classes
 
 
 def parse_arguments(stream: TokenStream) -> list[Token]:  # noqa: RET503
@@ -894,7 +941,7 @@ def parse_relative_selector(stream: TokenStream) -> list[tuple[Token, Selector]]
             stream.skip_whitespace()
         else:
             combinator = Token("DELIM", " ", pos=peek.pos)
-        result, pseudo_element = parse_simple_selector(
+        result, pseudo_element, _ = parse_simple_selector(
             stream, inside_relative_selector=True
         )
         while 1:
@@ -915,7 +962,7 @@ def parse_relative_selector(stream: TokenStream) -> list[tuple[Token, Selector]]
                 stream.skip_whitespace()
             else:
                 argument_combinator = " "
-            next_selector, pseudo_element = parse_simple_selector(stream)
+            next_selector, pseudo_element, pseudo_classes = parse_simple_selector(stream)
             result = CombinedSelector(result, argument_combinator, next_selector)
         arguments.append((combinator, Selector(result)))
         if stream.next().is_delim(")"):
@@ -926,7 +973,7 @@ def parse_relative_selector(stream: TokenStream) -> list[tuple[Token, Selector]]
 def parse_simple_selector_arguments(stream: TokenStream) -> list[Tree]:
     arguments = []
     while 1:
-        result, pseudo_element = parse_simple_selector(
+        result, pseudo_element, _ = parse_simple_selector(
             stream, inside_selector_list=True
         )
         if pseudo_element:
