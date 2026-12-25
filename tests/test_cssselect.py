@@ -528,8 +528,8 @@ class TestCssselect(unittest.TestCase):
         css2css("foo:empty::before")
         # Pseudo-classes after a pseudo-element are part of the parsed
         # tree, so canonical() writes them before the pseudo-element.
-        css2css(".something::before:hover", ".something:hover::before")
-        css2css("foo::before:is(:hover)", "foo:is(:hover)::before")
+        css2css(".something::before:hover")
+        css2css("foo::before:is(:hover)")
         css2css('::name(arg + "val" - 3)', "::name(arg+'val'-3)")
         css2css("#lorem + foo#ipsum:first-child > bar::first-line")
         css2css("foo > *")
@@ -679,6 +679,39 @@ class TestCssselect(unittest.TestCase):
                 "Got pseudo-element ::before not at the end of a selector"
             ), css
         assert get_error("a::before:hover") is None
+        (selector,) = parse("e::before:hover")
+        assert repr(selector.pseudo_element_pseudo_classes) == (
+            "Pseudo[Element[*]:hover]"
+        )
+        assert parse_one("a::before:is(:hover)") == ("Element[a]", "before")
+        assert parse_one("a::before:is(:hover:focus)") == ("Element[a]", "before")
+        assert parse_one("a::before:hover:focus") == ("Element[a]", "before")
+        assert specificity("foo::before:is(:hover, :focus)") == (0, 1, 2)
+        assert specificity("foo::before:where(:hover)") == (0, 0, 2)
+        assert specificity("foo::before:not(:hover)") == (0, 1, 2)
+        for css in [
+            "a::before:visited",
+            "a::before:scope",
+            "a::before.foo",
+            "a::before#foo",
+            "a::before[href]",
+            "a::before::after",
+            "a::before:after",
+            "a::before:hover > b",
+            "a::before:hover b",
+            "a::before:has(:hover)",
+            "a::before:lang(en)",
+            "a::before:nth-child(2)",
+            "a::before:is(.foo)",
+            "a::before:is(foo)",
+            "a::before:is(:empty)",
+            "a::before:is(:hover.foo)",
+            "a::before:where(*)",
+            "a::before:not(.foo)",
+            "a::before:not(a > :hover)",
+        ]:
+            error = get_error(css)
+            assert error is not None and "not at the end" in error, css
         assert get_error("a::before:is(:hover, :focus)") is None
         assert get_error("a::before:not(:is(:hover))") is None
         assert get_error(":not(:before)") == (
