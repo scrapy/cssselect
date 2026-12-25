@@ -510,7 +510,7 @@ class GenericTranslator:
     def xpath_hash(self, id_selector: Hash) -> XPathExpr:
         """Translate an ID selector."""
         xpath = self.xpath(id_selector.selector)
-        return self.xpath_attrib_equals(xpath, "@id", id_selector.id)
+        return self.xpath_attrib_equals(xpath, f"@{self.id_attribute}", id_selector.id)
 
     def xpath_element(self, selector: Element) -> XPathExpr:
         """Translate a type or universal selector."""
