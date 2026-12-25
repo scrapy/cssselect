@@ -92,7 +92,7 @@ class Selector:
         tree: Tree,
         pseudo_element: PseudoElement | None = None,
     
-        pseudo_element_
+        pseudo_element_pseudo_classes: Tree | None = None,
     ) -> None:
         self.parsed_tree = tree
         if pseudo_element is not None and not isinstance(
