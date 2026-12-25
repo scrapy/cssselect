@@ -1049,7 +1049,8 @@ class HTMLTranslator(GenericTranslator):
                 name(.) = 'input' or
                 name(.) = 'button' or
                 name(.) = 'select' or
-                name(.) = 'textarea'
+                name(.) = 'textarea' or
+                name(.) = 'fieldset'
             )
             and {self._disabled_by_fieldset}
         ) or (
@@ -1063,17 +1064,14 @@ class HTMLTranslator(GenericTranslator):
         return xpath.add_condition(
             f"""
         (
-            (
-                name(.) = 'fieldset' or
-                name(.) = 'optgroup'
-            )
-            and not(@disabled)
+            name(.) = 'optgroup' and not(@disabled)
         ) or (
             (
                 name(.) = 'input' or
                 name(.) = 'button' or
                 name(.) = 'select' or
-                name(.) = 'textarea'
+                name(.) = 'textarea' or
+                name(.) = 'fieldset'
             )
             and not(@disabled) and not({self._disabled_by_fieldset})
         ) or (
