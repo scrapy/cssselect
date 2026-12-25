@@ -122,6 +122,16 @@ be implemented):
 * The ``:not()`` pseudo-class with a *complex selector* argument, e.g.
   ``:not(a.important[rel] > b)``. Limitation: it takes a single argument, so a
   selector list is unsupported (e.g. ``:not(a, b)``).
+* User action pseudo-classes (``:hover``, ``:active``, ``:focus``,
+  ``:focus-visible`` and ``:focus-within``) and logical combination
+  pseudo-classes (``:is()``, ``:where()``, ``:matches()`` and ``:not()``)
+  after a pseudo-element, e.g. ``.something::before:hover``. The logical
+  combination pseudo-classes pass this restriction on to their arguments,
+  so ``::before:is(:hover)`` is accepted but ``::before:is(.foo)`` is not.
+  Such pseudo-classes are stored in
+  ``Selector.pseudo_element_pseudo_classes``, so ``canonical()`` writes
+  them after
+  it.
 
 These are non-standard extensions:
 
