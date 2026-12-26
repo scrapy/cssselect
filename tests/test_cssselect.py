@@ -75,6 +75,43 @@ class TestCssselect(unittest.TestCase):
             "<EOF at 42>",
         ]
 
+    def test_tokenizer_double_hyphen(self) -> None:
+        def tokens(css: str) -> list[str]:
+            return [str(item) for item in tokenize(css)]
+
+        assert tokens("--") == ["<IDENT '--' at 0>", "<EOF at 2>"]
+        assert tokens("--1a") == ["<IDENT '--1a' at 0>", "<EOF at 4>"]
+        assert tokens("a.--b>--c") == [
+            "<IDENT 'a' at 0>",
+            "<DELIM '.' at 1>",
+            "<IDENT '--b' at 2>",
+            "<DELIM '>' at 5>",
+            "<IDENT '--c' at 6>",
+            "<EOF at 9>",
+        ]
+        # "-->" is not an identifier followed by a combinator.
+        assert tokens("-->") == [
+            "<DELIM '-' at 0>",
+            "<DELIM '-' at 1>",
+            "<DELIM '>' at 2>",
+            "<EOF at 3>",
+        ]
+
+    def test_select_double_hyphen(self) -> None:
+        document = etree.fromstring(
+            '<r><a id="1" class="btn --primary"/><a id="2" class="btn"/>'
+            '<a id="3" title="--x"/></r>'
+        )
+
+        def select_ids(css: str) -> list[str]:
+            xpath = GenericTranslator().css_to_xpath(css)
+            items = typing.cast("list[etree._Element]", document.xpath(xpath))
+            return [item.get("id", "nil") for item in items]
+
+        assert select_ids(".btn.--primary") == ["1"]
+        assert select_ids(".btn:not(.--primary)") == ["2"]
+        assert select_ids("[title=--x]") == ["3"]
+
     def test_parser(self) -> None:
         def repr_parse(css: str) -> list[str]:
             selectors = parse(css)
@@ -507,10 +544,11 @@ class TestCssselect(unittest.TestCase):
         css2css(r".\-")  # an identifier consisting of a single "-" is escaped
         css2css(r".-x")  # an identifier just starting with "-" isn't escaped
         css2css(r"e\0 x", "e\N{REPLACEMENT CHARACTER}x")  # NUL becomes U+FFFD
-        # a leading "--" is escaped: the tokenizer cannot parse it unescaped
-        css2css(r".\--x")
-        css2css(r".\--")
-        css2css(r"e\--x", "e--x")  # but a non-leading "--" needs no escape
+        # "--" needs no escape, leading or not
+        css2css(".--x")
+        css2css(r".\--x", ".--x")
+        css2css(r".\--", ".--")
+        css2css(r"e\--x", "e--x")
         # pseudo-class, functional pseudo-class and pseudo-element names
         # are escaped too
         css2css(r":fo\.o")
