@@ -819,7 +819,11 @@ class GenericTranslator:
     # for product in response.css('.product'):
     #     description = product.css(':scope > div::text').get()
     def xpath_scope_pseudo(self, xpath: XPathExpr) -> XPathExpr:
-        xpath.add_name_test()
+        if xpath.element != "*":
+            # Select the scope root before testing its name. Keep the name
+            # available to subsequent pseudo-classes such as :first-of-type.
+            xpath.path += "*[1]/self::"
+            return xpath
         return xpath.add_condition("position() = 1")
 
     def xpath_first_child_pseudo(self, xpath: XPathExpr) -> XPathExpr:

@@ -1041,7 +1041,7 @@ class TestCssselect(unittest.TestCase):
         # :scope, alone and in a compound selector
         assert xpath(":scope") == "*[position() = 1]"
         assert xpath("*:scope") == "*[position() = 1]"
-        assert xpath("div:scope") == "*[(self::div) and (position() = 1)]"
+        assert xpath("div:scope") == "*[1]/self::div"
         assert xpath(".foo:scope") == (
             "*[(@class and contains(@class, 'foo') and contains("
             "concat(' ', normalize-space(@class), ' '), ' foo ')) "
@@ -1880,6 +1880,20 @@ class TestCssselect(unittest.TestCase):
                 assert select(f"*:not({css})", translator) == [
                     element for element in all_elements if element not in matching
                 ]
+
+    def test_scope_with_of_type(self) -> None:
+        root = etree.XML("<r><div/><span/><div/></r>")
+        xpath = GenericTranslator().css_to_xpath
+        first, _, last = root
+        for selector in ("div:scope:first-of-type", "div:first-of-type:scope"):
+            assert first.xpath(xpath(selector)) == [first]
+            assert last.xpath(xpath(selector)) == []
+            assert root.xpath(xpath(selector)) == []
+
+        assert last.xpath(xpath("div:scope:nth-of-type(2)")) == [last]
+        assert last.xpath(xpath("div:scope:only-of-type")) == []
+        with pytest.raises(ExpressionError, match=r"\*:first-of-type"):
+            xpath("*:scope:first-of-type")
 
     def test_select_long_selector_list(self) -> None:
         """A selector list is joined in a single ``or`` chain.
