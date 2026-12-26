@@ -193,7 +193,16 @@ class FunctionalPseudoElement:
         return [token.type for token in self.arguments]
 
     def canonical(self) -> str:
-        args = "".join(token.css() for token in self.arguments)
+        parts: list[str] = []
+        previous_ident = False
+        for token in self.arguments:
+            ident = token.type == "IDENT"
+            # Keep adjacent names separate, e.g. in ::part(tab active).
+            if previous_ident and ident:
+                parts.append(" ")
+            parts.append(token.css())
+            previous_ident = ident
+        args = "".join(parts)
         return f"{_serialize_ident(self.name)}({args})"
 
 

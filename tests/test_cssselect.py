@@ -48,6 +48,27 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        "x-tab::part(tab active)",
+        "x-tab::part(tab/**/active)",
+        r"x-tab::part(\74 ab active)",
+    ],
+)
+def test_functional_pseudo_keeps_adjacent_identifier_arguments(source: str) -> None:
+    (selector,) = parse(source)
+    canonical = selector.canonical()
+    assert canonical == "x-tab::part(tab active)"
+
+    (reparsed,) = parse(canonical)
+    assert isinstance(reparsed.pseudo_element, FunctionalPseudoElement)
+    assert [token.value for token in reparsed.pseudo_element.arguments] == [
+        "tab",
+        "active",
+    ]
+
+
 class TestCssselect(unittest.TestCase):
     def test_tokenizer(self) -> None:
         tokens = [
