@@ -703,15 +703,29 @@ class TestCssselect(unittest.TestCase):
 
     def test_deeply_nested_selector_raises_selector_syntax_error(self) -> None:
         selector = ":is(" * 500 + "a" + ")" * 500
-        with pytest.raises(SelectorSyntaxError, match="nested too deeply"):
+        with pytest.raises(
+            SelectorSyntaxError, match="too long or too deeply nested"
+        ) as exc_info:
             parse(selector)
+        assert isinstance(exc_info.value.__cause__, RecursionError)
+
+    def test_long_flat_selector_raises_expression_error(self) -> None:
+        selector = "a " * 500 + "b"
+        with pytest.raises(
+            ExpressionError, match="too long or too deeply nested"
+        ) as exc_info:
+            GenericTranslator().css_to_xpath(selector)
+        assert isinstance(exc_info.value.__cause__, RecursionError)
 
     def test_deeply_nested_selector_raises_expression_error(self) -> None:
         with (
             mock.patch.object(GenericTranslator, "xpath", side_effect=RecursionError),
-            pytest.raises(ExpressionError, match="nested too deeply"),
+            pytest.raises(
+                ExpressionError, match="too long or too deeply nested"
+            ) as exc_info,
         ):
             GenericTranslator().css_to_xpath("a")
+        assert isinstance(exc_info.value.__cause__, RecursionError)
 
     def test_translation(self) -> None:
         def xpath(css: str) -> str:

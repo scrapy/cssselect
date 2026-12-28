@@ -579,8 +579,8 @@ def parse(css: str) -> list[Selector]:
     stream.source = css
     try:
         return list(parse_selector_group(stream))
-    except RecursionError:
-        raise SelectorSyntaxError("Selector is nested too deeply") from None
+    except RecursionError as e:
+        raise SelectorSyntaxError("Selector is too long or too deeply nested") from e
 
 
 #    except SelectorSyntaxError:
