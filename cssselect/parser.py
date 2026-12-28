@@ -91,7 +91,6 @@ class Selector:
         self,
         tree: Tree,
         pseudo_element: PseudoElement | None = None,
-    
         pseudo_element_pseudo_classes: Tree | None = None,
     ) -> None:
         self.parsed_tree = tree
@@ -686,18 +685,14 @@ def _is_allowed_after_pseudo_element(selector: Tree) -> bool:
         )
     if isinstance(selector, Negation):
         base = selector.selector
-        return (
-            _is_universal_or_allowed(base)
-            and _is_allowed_after_pseudo_element(selector.subselector)
+        return _is_universal_or_allowed(base) and _is_allowed_after_pseudo_element(
+            selector.subselector
         )
     if isinstance(selector, (Matching, SpecificityAdjustment)):
         base = selector.selector
-        return (
-            _is_universal_or_allowed(base)
-            and all(
-                _is_allowed_after_pseudo_element(argument)
-                for argument in selector.selector_list
-            )
+        return _is_universal_or_allowed(base) and all(
+            _is_allowed_after_pseudo_element(argument)
+            for argument in selector.selector_list
         )
     return False
 
@@ -802,25 +797,25 @@ def parse_simple_selector(
                         "not at the end of a selector"
                     )
                 if pseudo_element:
-                pseudo_classes = Pseudo(
-                    pseudo_classes or Element(None, None), ident
-                )
-            else:
-                result = Pseudo(result, ident)
-                # :scope is only supported at the start of a selector,
-                # i.e. never in :is()/:where()/:matches() or :has()
-                # arguments (where a preceding comma separates arguments,
-                # not selectors), and otherwise only when the tokens
-                # preceding its compound selector are the start of the
-                # input or a comma.
-                if isinstance(result, Pseudo) and result.ident == "scope" and (
-                    inside_selector_list
-                    or inside_relative_selector
-                    or not at_selector_start
-                ):
-                    raise SelectorSyntaxError(
-                        'Got pseudo-class ":scope" not at the start of a selector'
+                    pseudo_classes = Pseudo(
+                        pseudo_classes or Element(None, None), ident
                     )
+                else:
+                    result = Pseudo(result, ident)
+                    # :scope is only supported at the start of a selector,
+                    # i.e. never in :is()/:where()/:matches() or :has()
+                    # arguments (where a preceding comma separates arguments,
+                    # not selectors), and otherwise only when the tokens
+                    # preceding its compound selector are the start of the
+                    # input or a comma.
+                    if result.ident == "scope" and (
+                        inside_selector_list
+                        or inside_relative_selector
+                        or not at_selector_start
+                    ):
+                        raise SelectorSyntaxError(
+                            'Got pseudo-class ":scope" not at the start of a selector'
+                        )
                 continue
             if pseudo_element and ascii_lower(ident) not in _LOGICAL_PSEUDO_CLASSES:
                 raise SelectorSyntaxError(
@@ -900,7 +895,7 @@ def parse_simple_selector(
                     raise SelectorSyntaxError(
                         f"Got pseudo-element ::{pseudo_element} "
                         "not at the end of a selector"
-                    )    
+                    )
         else:
             raise SelectorSyntaxError(f"Expected selector, got {peek}")
     if len(stream.used) == selector_start:
@@ -958,7 +953,7 @@ def parse_relative_selector(stream: TokenStream) -> list[tuple[Token, Selector]]
                 stream.skip_whitespace()
             else:
                 argument_combinator = " "
-            next_selector, pseudo_element, pseudo_classes = parse_simple_selector(stream)
+            next_selector, pseudo_element, _ = parse_simple_selector(stream)
             result = CombinedSelector(result, argument_combinator, next_selector)
         arguments.append((combinator, Selector(result)))
         if stream.next().is_delim(")"):

@@ -272,6 +272,25 @@ class GenericTranslator:
             raise TypeError(f"Expected a parsed selector, got {selector!r}")
         xpath = self.xpath(tree)
         assert isinstance(xpath, self.xpathexpr_cls)  # help debug a missing 'return'
+        if selector.pseudo_element_pseudo_classes is not None:
+            # Pseudo-classes after a pseudo-element are kept apart from the
+            # parsed tree. They cannot be expressed in XPath: they apply to
+            # the pseudo-element box, not to the subject element. When the
+            # pseudo-element is translated (e.g. by a sub-class supporting
+            # ::text, as parsel does), silently dropping them changes the
+            # meaning of the selector, so raise instead. When it is ignored
+            # (the default), the user action pseudo-classes among them never
+            # match, so add a never-matching condition to preserve that.
+            if translate_pseudo_elements:
+                raise ExpressionError(
+                    "Pseudo-classes after a pseudo-element cannot be "
+                    "translated to XPath."
+                )
+            condition = self._xpath_match_condition(
+                selector.pseudo_element_pseudo_classes
+            )
+            if condition is not None:
+                xpath = xpath.add_condition(condition)
         if translate_pseudo_elements and selector.pseudo_element:
             xpath = self.xpath_pseudo_element(xpath, selector.pseudo_element)
         return (prefix or "") + str(xpath)

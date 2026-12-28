@@ -333,41 +333,52 @@ class TestCssselect(unittest.TestCase):
 
         # User action and logical combination pseudo-classes may follow
         # a pseudo-element (Selectors Level 4, section 3.6.3). They are
-        # part of the parsed tree, like pseudo-classes written before
-        # the pseudo-element.
-        assert parse_one(".something::before:hover") == (
-            "Pseudo[Class[Element[*].something]:hover]",
-            "before",
+        # kept apart from the parsed tree, in
+        # Selector.pseudo_element_pseudo_classes, so that
+        # "a::before:hover" and "a:hover::before" stay distinct.
+        (selector,) = parse(".something::before:hover")
+        assert repr(selector.parsed_tree) == "Class[Element[*].something]"
+        assert selector.pseudo_element == "before"
+        assert repr(selector.pseudo_element_pseudo_classes) == (
+            "Pseudo[Element[*]:hover]"
         )
-        assert parse_one("foo:before:focus") == (
-            "Pseudo[Element[foo]:focus]",
-            "before",
+        (selector,) = parse("foo:before:focus")
+        assert repr(selector.parsed_tree) == "Element[foo]"
+        assert selector.pseudo_element == "before"
+        assert repr(selector.pseudo_element_pseudo_classes) == (
+            "Pseudo[Element[*]:focus]"
         )
-        assert parse_one("foo::before:hover:active") == (
-            "Pseudo[Pseudo[Element[foo]:hover]:active]",
-            "before",
+        (selector,) = parse("foo::before:hover:active")
+        assert repr(selector.parsed_tree) == "Element[foo]"
+        assert selector.pseudo_element == "before"
+        assert repr(selector.pseudo_element_pseudo_classes) == (
+            "Pseudo[Pseudo[Element[*]:hover]:active]"
         )
-        assert parse_one("foo::before:is(:hover, :focus-visible)") == (
-            (
-                "Matching[Element[foo]:is(Pseudo[Element[*]:hover], "
-                "Pseudo[Element[*]:focus-visible])]"
-            ),
-            "before",
+        (selector,) = parse("foo::before:is(:hover, :focus-visible)")
+        assert repr(selector.parsed_tree) == "Element[foo]"
+        assert selector.pseudo_element == "before"
+        assert repr(selector.pseudo_element_pseudo_classes) == (
+            "Matching[Element[*]:is(Pseudo[Element[*]:hover], "
+            "Pseudo[Element[*]:focus-visible])]"
         )
-        assert parse_one("foo::before:where(:focus-within)") == (
-            (
-                "SpecificityAdjustment[Element[foo]:where("
-                "Pseudo[Element[*]:focus-within])]"
-            ),
-            "before",
+        (selector,) = parse("foo::before:where(:focus-within)")
+        assert repr(selector.parsed_tree) == "Element[foo]"
+        assert selector.pseudo_element == "before"
+        assert repr(selector.pseudo_element_pseudo_classes) == (
+            "SpecificityAdjustment[Element[*]:where(Pseudo[Element[*]:focus-within])]"
         )
-        assert parse_one("foo::before:not(:hover)") == (
-            "Negation[Element[foo]:not(Pseudo[Element[*]:hover])]",
-            "before",
+        (selector,) = parse("foo::before:not(:hover)")
+        assert repr(selector.parsed_tree) == "Element[foo]"
+        assert selector.pseudo_element == "before"
+        assert repr(selector.pseudo_element_pseudo_classes) == (
+            "Negation[Element[*]:not(Pseudo[Element[*]:hover])]"
         )
-        assert parse_one("foo::attr(name):hover") == (
-            "Pseudo[Element[foo]:hover]",
-            "FunctionalPseudoElement[::attr(['name'])]",
+        (selector,) = parse("foo::attr(name):hover")
+        assert repr(selector.parsed_tree) == "Element[foo]"
+        assert isinstance(selector.pseudo_element, FunctionalPseudoElement)
+        assert selector.pseudo_element.name == "attr"
+        assert repr(selector.pseudo_element_pseudo_classes) == (
+            "Pseudo[Element[*]:hover]"
         )
 
         # Special cases for CSS 2.1 pseudo-elements are ignored by default
@@ -390,6 +401,11 @@ class TestCssselect(unittest.TestCase):
         (selector,) = parse("e::before:hover")
         assert selector.pseudo_element == "before"
         assert tr.selector_to_xpath(selector, prefix="") == "e[0]"
+        # When pseudo-elements are translated, trailing pseudo-classes
+        # cannot be represented in XPath, so raise instead of silently
+        # dropping them (e.g. a::text:hover used to be an error).
+        with pytest.raises(ExpressionError):
+            tr.selector_to_xpath(selector, translate_pseudo_elements=True)
 
         # Special test for the unicode symbols and ':scope' element if check
         # Errors if use repr() instead of __repr__()
@@ -683,12 +699,32 @@ class TestCssselect(unittest.TestCase):
         assert repr(selector.pseudo_element_pseudo_classes) == (
             "Pseudo[Element[*]:hover]"
         )
-        assert parse_one("a::before:is(:hover)") == ("Element[a]", "before")
-        assert parse_one("a::before:is(:hover:focus)") == ("Element[a]", "before")
-        assert parse_one("a::before:hover:focus") == ("Element[a]", "before")
-        assert specificity("foo::before:is(:hover, :focus)") == (0, 1, 2)
-        assert specificity("foo::before:where(:hover)") == (0, 0, 2)
-        assert specificity("foo::before:not(:hover)") == (0, 1, 2)
+        # The trailing pseudo-classes are kept apart from the parsed tree
+        # (see Selector.pseudo_element_pseudo_classes).
+        (selector,) = parse("a::before:is(:hover)")
+        assert repr(selector.parsed_tree) == "Element[a]"
+        assert selector.pseudo_element == "before"
+        assert repr(selector.pseudo_element_pseudo_classes) == (
+            "Matching[Element[*]:is(Pseudo[Element[*]:hover])]"
+        )
+        (selector,) = parse("a::before:is(:hover:focus)")
+        assert repr(selector.parsed_tree) == "Element[a]"
+        assert repr(selector.pseudo_element_pseudo_classes) == (
+            "Matching[Element[*]:is(Pseudo[Pseudo[Element[*]:hover]:focus])]"
+        )
+        (selector,) = parse("a::before:hover:focus")
+        assert repr(selector.parsed_tree) == "Element[a]"
+        assert repr(selector.pseudo_element_pseudo_classes) == (
+            "Pseudo[Pseudo[Element[*]:hover]:focus]"
+        )
+        # The pseudo-classes following the pseudo-element count towards
+        # specificity, like the pseudo-element itself does.
+        (selector,) = parse("foo::before:is(:hover, :focus)")
+        assert selector.specificity() == (0, 1, 2)
+        (selector,) = parse("foo::before:where(:hover)")
+        assert selector.specificity() == (0, 0, 2)
+        (selector,) = parse("foo::before:not(:hover)")
+        assert selector.specificity() == (0, 1, 2)
         for css in [
             "a::before:visited",
             "a::before:scope",
@@ -711,7 +747,8 @@ class TestCssselect(unittest.TestCase):
             "a::before:not(a > :hover)",
         ]:
             error = get_error(css)
-            assert error is not None and "not at the end" in error, css
+            assert error is not None, css
+            assert "not at the end" in error, css
         assert get_error("a::before:is(:hover, :focus)") is None
         assert get_error("a::before:not(:is(:hover))") is None
         assert get_error(":not(:before)") == (
