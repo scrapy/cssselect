@@ -1523,6 +1523,42 @@ class TestCssselect(unittest.TestCase):
             "'-'), 'K-')]]"
         )
 
+    def test_html_case_insensitive_attribute_values(self) -> None:
+        # Attribute selectors on an HTML element must treat the values of
+        # some attributes (e.g. type, rel, dir, lang) as ASCII
+        # case-insensitive, unless an "s" flag forces a case-sensitive
+        # match:
+        # https://html.spec.whatwg.org/multipage/semantics-other.html#case-sensitivity-of-selectors
+        document = html.fromstring(
+            "<input type='CHECKBOX' id='checkbox'>"
+            "<a rel='NoFollow Tag' id='anchor' href='/'>x</a>"
+            "<div dir='LTR' lang='EN-us' data-x='AbC' id='div'></div>"
+            "<ol type='A' id='list'></ol>"
+        )
+
+        def select(translator: GenericTranslator, selector: str) -> list[str]:
+            xpath = translator.css_to_xpath(selector)
+            return [element.get("id") for element in document.xpath(xpath)]
+
+        html_translator = HTMLTranslator()
+        assert select(html_translator, "[type=checkbox]") == ["checkbox"]
+        assert select(html_translator, "[TYPE=CHECKBOX]") == ["checkbox"]
+        assert select(html_translator, "a[rel~=tag]") == ["anchor"]
+        assert select(html_translator, "[dir=ltr]") == ["div"]
+        assert select(html_translator, "[lang|=en]") == ["div"]
+        assert select(html_translator, "ol[type=a]") == ["list"]
+        # The "s" flag forces a case-sensitive match.
+        assert select(html_translator, "ol[type=a s]") == []
+        assert select(html_translator, "ol[type=A s]") == ["list"]
+        # Attributes not in the HTML list stay case-sensitive by default.
+        assert select(html_translator, "[data-x=abc]") == []
+        assert select(html_translator, "[data-x=abc i]") == ["div"]
+        # Generic XML and XHTML documents are case-sensitive throughout.
+        for translator in (GenericTranslator(), HTMLTranslator(xhtml=True)):
+            assert select(translator, "[type=checkbox]") == []
+            assert select(translator, "a[rel~=tag]") == []
+            assert select(translator, "[dir=ltr]") == []
+
     def test_select(self) -> None:
         document = etree.fromstring(HTML_IDS)
         sort_key = {el: count for count, el in enumerate(document.iter())}.__getitem__
