@@ -116,9 +116,12 @@ be implemented):
 * The ``:has()`` pseudo-class, e.g. ``:has(> a.important, + p b)``. Limitation:
   ``:scope`` is rejected inside it.
 * The ``i`` and ``s`` attribute selector flags, e.g. ``[href^="HTTP" i]``.
-  ``i`` makes the value comparison ASCII case-insensitive. ``s`` is accepted
-  but has no effect, since attribute values are already compared
-  case-sensitively.
+  ``i`` makes the value comparison ASCII case-insensitive, and ``s`` makes
+  it case-sensitive. With :class:`HTMLTranslator`, the values of the
+  attributes listed in the HTML specification (e.g. ``type``, ``rel``,
+  ``dir`` and ``lang``) are compared ASCII case-insensitively by default,
+  as in browsers, so ``[type=checkbox]`` matches ``type="CHECKBOX"`` and
+  the ``s`` flag is what forces a case-sensitive comparison there.
 * The ``:not()`` pseudo-class with a *complex selector* argument, e.g.
   ``:not(a.important[rel] > b)``. Limitation: it takes a single argument, so a
   selector list is unsupported (e.g. ``:not(a, b)``).
