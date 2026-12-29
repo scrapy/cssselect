@@ -206,13 +206,23 @@ class GenericTranslator:
     #: lower-case. Making the selector lower-case too makes the comparaison
     #: case-insensitive.
     #:
-    #: In HTML, element names and attributes names (but not attribute values)
-    #: are case-insensitive. All of lxml.html, html5lib, BeautifulSoup4
-    #: and HTMLParser make them lower-case in their parse result, so
-    #: the assumption holds.
+    #: In HTML, element names and attribute names are case-insensitive,
+    #: as are the values of some attributes (see
+    #: ``case_insensitive_attribute_values`` on ``HTMLTranslator``).
+    #: All of lxml.html, html5lib, BeautifulSoup4 and HTMLParser make
+    #: element and attribute names lower-case in their parse result, so
+    #: the assumption holds for names. Attribute values are not
+    #: lower-cased by parsers, so both sides of the comparison are
+    #: ASCII-lowered in the generated XPath instead.
     lower_case_element_names = False
     lower_case_attribute_names = False
     lower_case_attribute_values = False
+
+    #: Names of attributes whose values are matched ASCII
+    #: case-insensitively even without an ``i`` flag, as the document
+    #: language defines. An ``s`` flag still forces a case-sensitive
+    #: match. Empty for generic XML documents.
+    case_insensitive_attribute_values: frozenset[str] = frozenset()
 
     # class used to represent and xpath expression
     xpathexpr_cls = XPathExpr
@@ -477,7 +487,13 @@ class GenericTranslator:
             # Apply the operator to each attribute before testing existence.
             attribute = attrib
             attrib = "."
-        if selector.flag == "i" and value:
+        if (
+            selector.flag == "i"
+            or (
+                selector.flag is None
+                and ascii_lower(name) in self.case_insensitive_attribute_values
+            )
+        ) and value:
             # ASCII-lowering both sides is what the specification defines a
             # case-insensitive match as, and all XPath 1.0 can express.
             attrib = f"translate({attrib}, {self.xpath_literal(ascii_uppercase)}, {self.xpath_literal(ascii_lowercase)})"
@@ -974,12 +990,69 @@ class HTMLTranslator(GenericTranslator):
 
     lang_attribute = "lang"
 
+    # Attribute selectors on an HTML element must treat the values of
+    # these attributes as ASCII case-insensitive:
+    # https://html.spec.whatwg.org/multipage/semantics-other.html#case-sensitivity-of-selectors
+    case_insensitive_attribute_values = frozenset(
+        {
+            "accept",
+            "accept-charset",
+            "align",
+            "alink",
+            "axis",
+            "bgcolor",
+            "charset",
+            "checked",
+            "clear",
+            "codetype",
+            "color",
+            "compact",
+            "declare",
+            "defer",
+            "dir",
+            "direction",
+            "disabled",
+            "enctype",
+            "face",
+            "frame",
+            "hreflang",
+            "http-equiv",
+            "lang",
+            "language",
+            "link",
+            "media",
+            "method",
+            "multiple",
+            "nohref",
+            "noresize",
+            "noshade",
+            "nowrap",
+            "readonly",
+            "rel",
+            "rev",
+            "rules",
+            "scope",
+            "scrolling",
+            "selected",
+            "shape",
+            "target",
+            "text",
+            "type",
+            "valign",
+            "valuetype",
+            "vlink",
+        }
+    )
+
     def __init__(self, xhtml: bool = False) -> None:
         self.xhtml = xhtml  # Might be useful for sub-classes?
         if not xhtml:
             # See their definition in GenericTranslator.
             self.lower_case_element_names = True
             self.lower_case_attribute_names = True
+        else:
+            # In XHTML documents, attribute values are case-sensitive.
+            self.case_insensitive_attribute_values = frozenset()
 
     def xpath_checked_pseudo(self, xpath: XPathExpr) -> XPathExpr:
         # FIXME: is this really all the elements?
