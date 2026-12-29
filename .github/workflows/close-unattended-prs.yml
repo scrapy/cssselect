@@ -20,6 +20,6 @@ jobs:
       with:
         trusted-orgs: scrapy,scrapy-plugins,scrapinghub,zytedata
         trusted-users: >-
-          adnan-awan,akhterwahab,alexldide,ankitjavalkar,DiogoCastro,
-          emarondan,gutsytechster,haideriqbal1,hammadqureshi-web,
-          hassaan-naushahi,hygorcluz,imhamzaa,Nykakin,serhii73
+          akhterwahab,alexldide,ankitjavalkar,DiogoCastro,gutsytechster,
+          haideriqbal1,hassaan-naushahi,imhamzaa,marinaspadetto-z,Nykakin,
+          rahulpatel135
