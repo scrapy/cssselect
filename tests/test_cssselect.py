@@ -184,6 +184,9 @@ class TestCssselect(unittest.TestCase):
         assert parse_many("div:not(a ~ b)") == [
             "Negation[Element[div]:not(CombinedSelector[Element[a] ~ Element[b]])]"
         ]
+        assert parse_many("div:not(a, b.c)", "div:not( a , b.c )") == [
+            "Negation[Element[div]:not(Element[a], Class[Element[b].c])]"
+        ]
         assert parse_many("div:has(div.foo)") == [
             "Relation[Element[div]:has(Selector[Class[Element[div].foo]])]"
         ]
@@ -378,6 +381,7 @@ class TestCssselect(unittest.TestCase):
         assert specificity(":not(#foo)") == (1, 0, 0)
         assert specificity(":not(foo bar)") == (0, 0, 2)
         assert specificity(":not(* > .foo)") == (0, 1, 0)
+        assert specificity(":not(foo, #bar)") == (1, 0, 0)
 
         assert specificity(":has(*)") == (0, 0, 0)
         assert specificity(":has(foo)") == (0, 0, 1)
@@ -447,6 +451,7 @@ class TestCssselect(unittest.TestCase):
         css2css(":not(*.foo bar)", ":not(.foo bar)")
         # a "*" that is a whole compound selector is kept
         css2css(":not(* > bar)")
+        css2css(":not(foo, *.bar)", ":not(foo, .bar)")
         css2css(":has(*)")
         css2css(":has(foo)")
         css2css(":has(*.foo)", ":has(.foo)")
@@ -605,8 +610,9 @@ class TestCssselect(unittest.TestCase):
         assert get_error(":not(a > :before)") == (
             "Got pseudo-element ::before inside :not() at 16"
         )
-        # :not() only takes a single complex selector as an argument
-        assert get_error(":not(a, b)") == ("Expected ')', got <DELIM ',' at 6>")
+        # :not() takes a selector list, but not a trailing comma
+        assert get_error(":not(a, b)") is None
+        assert get_error(":not(a,)") == ("Expected selector, got <DELIM ')' at 7>")
         assert get_error(":not(a") == ("Expected ')', got <EOF at 6>")
         assert get_error(":not(a >") == ("Expected selector, got <EOF at 8>")
         # Whitespace around a :not() argument is not a combinator
@@ -882,6 +888,12 @@ class TestCssselect(unittest.TestCase):
         assert xpath("e:not(:has(~ a))") == "e[not(following-sibling::a)]"
         assert xpath("e:not(:has(+ a))") == "e[not(following-sibling::*[1]/self::a)]"
         assert xpath("e:not(:has(a, > b))") == "e[not((descendant::a) or (./b))]"
+        # A selector list in :not() matches none of its arguments.
+        assert xpath("e:not(f, g)") == "e[not((self::f) or (self::g))]"
+        assert xpath("e:not(a b, c)") == (
+            "e[not(((self::b) and ancestor::*[self::a]) or (self::c))]"
+        )
+        assert xpath("e:not(*, f)") == "e[0]"
         # A complex selector in :not() is matched against the element itself,
         # walking combinators through reverse axes.
         assert xpath("e:not(a b)") == "e[not((self::b) and ancestor::*[self::a])]"
