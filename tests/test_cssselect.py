@@ -1136,6 +1136,57 @@ class TestCssselect(unittest.TestCase):
         ):
             GenericTranslator().xpath(matching)
 
+    def test_id_attribute(self) -> None:
+        class XmlIdTranslator(GenericTranslator):
+            id_attribute = "xml:id"
+
+        xml_translator = XmlIdTranslator()
+        assert xml_translator.css_to_xpath("#target", prefix="") == (
+            "*[@xml:id = 'target']"
+        )
+        assert xml_translator.css_to_xpath("item#target", prefix="") == (
+            "item[@xml:id = 'target']"
+        )
+        assert xml_translator.css_to_xpath(":not(#target)", prefix="") == (
+            "*[not(@xml:id = 'target')]"
+        )
+        assert xml_translator.css_to_xpath(":is(#target, #other)", prefix="") == (
+            "*[(@xml:id = 'target') or (@xml:id = 'other')]"
+        )
+
+        xml_doc = etree.fromstring(
+            '<root><item id="target" name="a"/>'
+            '<item xml:id="target" name="b"/>'
+            '<item xml:id="other" name="c"/></root>'
+        )
+
+        def xml_names(translator: GenericTranslator, selector: str) -> list[str]:
+            items = typing.cast(
+                "list[etree._Element]", xml_doc.xpath(translator.css_to_xpath(selector))
+            )
+            return [el.get("name", "") for el in items]
+
+        assert xml_names(xml_translator, "#target") == ["b"]
+        assert xml_names(xml_translator, "item:not(#target)") == ["a", "c"]
+        assert xml_names(GenericTranslator(), "#target") == ["a"]
+
+        class DataIdHTMLTranslator(HTMLTranslator):
+            id_attribute = "data-id"
+
+        html_translator = DataIdHTMLTranslator()
+        assert html_translator.css_to_xpath("div#main", prefix="") == (
+            "div[@data-id = 'main']"
+        )
+
+        html_doc = html.fromstring(
+            '<div><span id="main">wrong</span><div data-id="main">right</div></div>'
+        )
+        matches = typing.cast(
+            "list[etree._Element]",
+            html_doc.xpath(html_translator.css_to_xpath("#main")),
+        )
+        assert [el.text for el in matches] == ["right"]
+
     def test_add_name_test(self) -> None:
         # Directly exercise XPathExpr.add_name_test(), part of the
         # customization API: translation never feeds it a name unusable in
