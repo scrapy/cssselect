@@ -1414,6 +1414,17 @@ class TestCssselect(unittest.TestCase):
         assert series("2n + 1 0") is None
         assert series("2n+1/**/0") is None
 
+    def test_custom_html_lang_attribute(self) -> None:
+        class CustomTranslator(HTMLTranslator):
+            lang_attribute = "data-lang"
+
+        doc = etree.fromstring(
+            '<div data-lang="en-US"><p>Hi</p><p data-lang="de">Hallo</p></div>'
+        )
+        translate = CustomTranslator().css_to_xpath
+        assert doc.xpath(translate("p:lang(en)")) == [doc[0]]
+        assert doc.xpath(translate("p:lang(de)")) == [doc[1]]
+
     def test_lang(self) -> None:
         document = etree.fromstring(XMLLANG_IDS)
         sort_key = {el: count for count, el in enumerate(document.iter())}.__getitem__

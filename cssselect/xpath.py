@@ -1000,7 +1000,7 @@ class HTMLTranslator(GenericTranslator):
         # like the translate() on the document side of the comparison.
         arg = self.xpath_literal(ascii_lower(value) + "-")
         return xpath.add_condition(
-            "ancestor-or-self::*[@lang][1][starts-with(concat("
+            f"ancestor-or-self::*[@{self.lang_attribute}][1][starts-with(concat("
             # XPath 1.0 has no lower-case function...
             f"translate(@{self.lang_attribute}, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', "
             "'abcdefghijklmnopqrstuvwxyz'), "
