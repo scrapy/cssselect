@@ -1061,7 +1061,8 @@ def _compile(pattern: str) -> MatchFunc:
 _match_whitespace = _compile(r"[ \t\r\n\f]+")
 _match_number = _compile(r"[+-]?(?:[0-9]*\.[0-9]+|[0-9]+)")
 _match_hash = _compile("#(?:%(nmchar)s)+")
-_match_ident = _compile("-?(?:%(nmstart)s)(?:%(nmchar)s)*")
+# "-->" is a CDC token, not an identifier.
+_match_ident = _compile("(?:--(?!>)|-?(?:%(nmstart)s))(?:%(nmchar)s)*")
 _match_string_by_quote = {
     "'": _compile(r"([^\n\r\f\\']|%(string_escape)s)*"),
     '"': _compile(r'([^\n\r\f\\"]|%(string_escape)s)*'),
@@ -1123,11 +1124,7 @@ def _serialize_ident(value: str) -> str:
                 # (or a '-' followed by a digit).
                 serialized = f"\\{code:x} "
         elif char == "-":
-            if len(value) == 1 or (i == 0 and value[1] == "-"):
-                # CSSOM leaves a leading "--" unescaped (such identifiers
-                # are valid since CSS Syntax 3), but the tokenizer only
-                # implements the CSS 2.1 identifier grammar and would not
-                # be able to parse the result, so escape the first "-".
+            if len(value) == 1:
                 serialized = "\\-"
         elif not (
             code >= 0x80 or char == "_" or "a" <= char <= "z" or "A" <= char <= "Z"
