@@ -1413,6 +1413,24 @@ class TestCssselect(unittest.TestCase):
         assert series("2n 1") is None
         assert series("2n + 1 0") is None
         assert series("2n+1/**/0") is None
+        # B needs a sign: no digit right after the "n".
+        assert series("2n3") is None
+        assert series("1n0") is None
+        assert series("2N3") is None
+        assert series("n3") is None
+        assert series("+n3") is None
+        assert series("-n3") is None
+        assert series("2\\6e 3") is None
+        # An escaped digit or sign is part of an identifier, which only
+        # allows digits after "n-".
+        assert series("\\33 ") is None
+        assert series("\\2d 3") is None
+        assert series("\\33 n") is None
+        assert series("2n+\\33 ") is None
+        assert series("\\2b n") is None
+        assert series("n-\\20 3") is None
+        assert series("n-\\33 ") == (1, -3)
+        assert series("2n-\\33 ") == (2, -3)
 
     def test_lang(self) -> None:
         document = etree.fromstring(XMLLANG_IDS)
